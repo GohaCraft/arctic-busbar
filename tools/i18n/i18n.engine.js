@@ -1,6 +1,7 @@
 /* ARCTIC BUSBAR AI v2.4.0-prod: scripts/core/i18n.js  (ФАЙЛ СГЕНЕРИРОВАН tools/i18n/build.py — не правьте словарь здесь, правьте tools/i18n/dict.psv)
    Движок перевода на 6 языков: ru, en, zh (中文), kk (Қазақша), be (Беларуская), uk (Українська).
    Разметка: data-i18n="ключ" (текст), data-i18n-html (текст с <b>), data-i18n-ph (placeholder), data-i18n-title, data-i18n-aria, data-i18n-p='{"n":1}' (параметры {n}).
+   Параметр вида «§ключ» (например, {role: '§sa.role.ir'}) подставляется переводом этого ключа на язык читателя — так записи журнала аудита остаются переводимыми.
    API: I18N.t(ключ, параметры, язык?) · I18N.set(язык) · I18N.get() · I18N.apply(корень) · I18N.has(ключ) · I18N.dur(минуты) · I18N.langs · I18N.names.
    Цепочка запасных значений: текущий язык → en → ru → сам ключ. После смены языка шлёт событие window «abai:lang» {lang}: модули перерисовывают динамический текст.
    Язык хранит и применяет Store (scripts/core/store.js): Store.set('lang', 'zh') → I18N.set('zh'). */
@@ -15,7 +16,11 @@ const has = key => Object.prototype.hasOwnProperty.call(D, key);
 function raw(key, lang) { const r = D[key]; if (!r) return null; const i = ORDER.indexOf(lang || cur); return (i >= 0 && r[i]) || r[1] || r[0] || null; }
 function t(key, params, lang) {
   let s = raw(key, lang); if (s == null) return key;
-  if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (params[k] == null ? m : params[k]));
+  if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => {
+    let v = params[k]; if (v == null) return m;
+    if (typeof v === 'string' && v.charAt(0) === '\u00a7' && has(v.slice(1))) v = t(v.slice(1), null, lang);        // «§ключ»: журнал хранит ключ словаря, а не готовую фразу — читатель видит её на СВОЁМ языке
+    return v;
+  });
   return s;
 }
 function prm(el) { const j = el.getAttribute('data-i18n-p'); if (!j) return null; try { return JSON.parse(j); } catch (e) { return null; } }

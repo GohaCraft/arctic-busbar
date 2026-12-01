@@ -27,7 +27,7 @@
 .hw-empty{margin:0;padding:14px;border:1px dashed var(--border-strong);border-radius:var(--radius);color:var(--muted-foreground);font-size:12.5px;line-height:1.5}
 .hw-ws{display:flex;gap:8px}
 .hw-ws .inp{flex:1}
-.hw-live{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.hw-live{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px;margin-bottom:10px}
 .hw-live span{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
 .hw-live small{font-size:11px;color:var(--subtle)}
 .hw-live b{font:600 15px/1.1 var(--font-mono);font-variant-numeric:tabular-nums}
@@ -103,3 +103,35 @@ pre.code code{font:inherit}
   .hg-step{grid-template-columns:1fr;padding:14px}.hg-n{width:24px;height:24px}
   .pk-drop{padding:20px 12px}
 }
+
+/* ---------- ЭТАП 5: Автораспознавание датчиков (Plug-and-Play) в окне «Подключение оборудования» ---------- */
+.pnp-lead{margin:0 0 10px;font-size:12.5px;line-height:1.55;color:var(--muted-foreground)}
+.pnp-demo{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-bottom:8px}
+.pnp-pick{display:grid;gap:4px;font-size:12px;color:var(--muted-foreground)}
+.pnp-pick select{min-width:220px}
+.pnp-note{margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--subtle)}
+.pnp-list{display:grid;gap:8px}
+.pnp-list:empty{display:none}
+.pnp-card{padding:12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);transition:border-color var(--dur)}
+.pnp-card[data-state=probe]{border-color:var(--acc-line)}
+.pnp-card[data-state=ok]{border-color:var(--ok-line)}
+.pnp-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;min-width:0}
+.pnp-head>.ico{flex:none;width:18px;height:18px;color:var(--acc)}
+.pnp-head b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px/1.3 var(--font-mono)}
+.pnp-head .pill{margin-left:auto;flex:none}
+.pnp-head .btn{flex:none}
+.pnp-chain{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.pnp-chain li{position:relative;display:grid;align-content:start;gap:3px;min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card-2);opacity:.4;transition:opacity var(--dur),border-color var(--dur)}
+.pnp-chain li[data-on="1"]{opacity:1;border-color:var(--acc-line)}
+.pnp-chain li:not(:last-child)::after{content:'\203A';position:absolute;right:-8px;top:50%;z-index:1;transform:translateY(-50%);font-size:15px;line-height:1;color:var(--subtle)}
+.pnp-chain small{font-size:11px;color:var(--subtle)}
+.pnp-chain b{font-size:12.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.pnp-chain span{font:11.5px/1.45 var(--font-mono);color:var(--muted-foreground);overflow-wrap:anywhere}
+.pnp-meta{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;font-size:11.5px;color:var(--muted-foreground)}
+.pnp-meta b{font-weight:500;color:var(--foreground)}
+@media (max-width:640px){
+  .pnp-chain{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pnp-chain li:nth-child(2)::after{display:none}
+  .pnp-pick,.pnp-pick select,.pnp-demo .btn{width:100%}
+}
+

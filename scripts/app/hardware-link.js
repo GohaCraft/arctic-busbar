@@ -6,21 +6,25 @@
 
    ПРОТОКОЛ (одна JSON-строка на пакет):  {"t":42.4,"ta":-24.1,"i":780,"u":110.2,"acc":0.12}
      t — температура стыка °C (MLX90614) · ta — воздух °C · i — ток А (INA219 × КТТ) · u — напряжение шины кВ (необязательно) · acc — вибрация g (MPU6050)
-     команда в сторону ESP32: {"cmd":"i2c_scan"} → ответ {"i2c":[90,64,104]} (адреса в десятичном виде: 0x5A MLX90614, 0x40 INA219, 0x68 MPU6050).
+     ЭТАП 5: v — скорость ветра м/с (метео-модуль BME280 + анемометр; необязательно, алиасы wind / ws) · vdc / soc — шина и заряд LTO (LTO-BMS-55)
+     команда в сторону ESP32: {"cmd":"i2c_scan"} → ответ {"i2c":[90,64,104]} (адреса в десятичном виде: 0x5A MLX90614, 0x40 INA219, 0x68 MPU6050,
+     ЭТАП 5: 0x76 BME280 (метео), 0x48 LTO-BMS). Что за датчик и какая у него роль, решает SensorAutoDetect (sensor-autodetect.js): здесь только имя чипа.
    ЗАЩИТА ВХОДА: строка ≤ 4 КБ, JSON.parse с вырезанием __proto__/constructor/prototype, только конечные числа в разумных диапазонах, не более 50 пакетов/с,
    никакого eval. Данные не имеют отношения к правам: роли и доступ решает только Store.session (сервер Phase 2).
 
    СОБЫТИЯ window 'abai:hw', detail.type: state {state,info} · sample {sample,raw} · i2c {devices} · devices {devices,cancelled} · log {dir,line} ·
      error {code,message} · stale · fresh.   Состояния: idle | scanning | connecting | online | error.
    КОДЫ ОШИБОК: UNSUPPORTED, INSECURE, DENIED, BUSY, OPEN_FAIL, LOST, WS_URL, WS_FAIL, TIMEOUT, NO_LINK.
-   API: window.HardwareLink = { supported, state, info, devices, log, scan, connect, disconnect, send, i2cScan, parseLine, normalize, isFresh, STALE_MS, _test? } */
+   ЭТАП 5: createRx(onSample) — ИЗОЛИРОВАННЫЙ приёмник (те же parseLine/normalize, тот же лимит 50 пакетов/с и тот же предел буфера, но своё состояние и без событий):
+   на нём краш-тест №6 «шторм телеметрии» гоняет 50 пакетов/с с битыми кадрами, не трогая живой канал и стенд.
+   API: window.HardwareLink = { supported, state, info, devices, log, scan, connect, disconnect, send, i2cScan, parseLine, normalize, createRx, isFresh, STALE_MS, _test? } */
 (function (g) {
 'use strict';
 const MAX_LINE = 4096, MAX_RATE = 50, LOG_MAX = 200, STALE_MS = 5000;
-const I2C_NAMES = { 0x5A: 'MLX90614', 0x40: 'INA219', 0x68: 'MPU6050' };
+const I2C_NAMES = { 0x5A: 'MLX90614', 0x40: 'INA219', 0x68: 'MPU6050', 0x76: 'BME280', 0x48: 'LTO-BMS' };
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);                // НЕ объектный литерал: в { '__proto__': 1 } такой ключ задаёт прототип, а не свойство, и фильтр молча не работал
-const RANGES = { T: [-90, 1500], Ta: [-90, 150], I: [0, 100000], U: [0, 1200], acc: [0, 160], vdc: [0, 1000], soc: [0, 100] };
-const ALIAS = { T: ['t', 'T', 'temp', 'tj'], Ta: ['ta', 'Ta', 'tamb'], I: ['i', 'I', 'cur'], U: ['u', 'U', 'kv'], acc: ['acc', 'a', 'vib'], vdc: ['vdc', 'Vdc'], soc: ['soc', 'SOC'] };
+const RANGES = { T: [-90, 1500], Ta: [-90, 150], I: [0, 100000], U: [0, 1200], acc: [0, 160], vdc: [0, 1000], soc: [0, 100], v: [0, 80] };
+const ALIAS = { T: ['t', 'T', 'temp', 'tj'], Ta: ['ta', 'Ta', 'tamb'], I: ['i', 'I', 'cur'], U: ['u', 'U', 'kv'], acc: ['acc', 'a', 'vib'], vdc: ['vdc', 'Vdc'], soc: ['soc', 'SOC'], v: ['v', 'wind', 'ws'] };
 const VENDORS = { 0x10C4: 'Silicon Labs CP210x', 0x1A86: 'WCH CH340/CH9102', 0x0403: 'FTDI', 0x303A: 'Espressif USB', 0x2341: 'Arduino', 0x067B: 'Prolific' };
 
 const S = { state: 'idle', kind: null, label: '', baud: 0, url: '', since: null, lastAt: null, samples: 0, bad: 0, error: null };
@@ -96,6 +100,31 @@ function feedChunk(buf, chunk) {
   buf += chunk; let i;
   while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
   return buf.length > MAX_LINE * 2 ? '' : buf;                                   // мусор без \n не копим
+}
+
+/* ---------- изолированный приёмник (ЭТАП 5) ----------
+   rx.chunk(text, nowMs) → число принятых пакетов (нарастающим итогом); rx.stats() → {lines, bad, logs, i2c, samples, dropped, maxBuf}; rx.buf() — длина остатка буфера.
+   onSample(sample, raw) вызывается на каждый принятый пакет. Порядок решений тот же, что в onLine: пустая → bad → log/hello → i2c → лимит 50/с → пакет. */
+function createRx(onSample) {
+  let buf = '', rateT = 0, rateN = 0;
+  const st = { lines: 0, bad: 0, logs: 0, i2c: 0, samples: 0, dropped: 0, maxBuf: 0 };
+  function line(l, now) {
+    const r = parseLine(l); if (r.kind === 'empty') return; st.lines++;
+    if (r.kind === 'bad') { st.bad++; return; }
+    if (r.kind === 'log' || r.kind === 'hello') { st.logs++; return; }
+    if (r.kind === 'i2c') { st.i2c++; return; }
+    if (now - rateT >= 1000) { rateT = now; rateN = 0; }
+    if (++rateN > MAX_RATE) { st.dropped++; return; }
+    st.samples++; if (typeof onSample === 'function') onSample(Object.assign({}, r.sample, { ts: now }), r.raw);
+  }
+  function chunk(text, now) {
+    buf += String(text); let i;
+    while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i).replace(/\r$/, ''), now); buf = buf.slice(i + 1); }
+    if (buf.length > st.maxBuf) st.maxBuf = buf.length;
+    if (buf.length > MAX_LINE * 2) buf = '';                                       // мусор без \n не копим — как в feedChunk
+    return st.samples;
+  }
+  return { chunk, stats: () => Object.assign({}, st), buf: () => buf.length, limits: Object.freeze({ MAX_LINE, MAX_RATE }) };
 }
 
 /* ---------- поддержка среды ---------- */
@@ -224,7 +253,7 @@ if (g.navigator && g.navigator.serial && g.navigator.serial.addEventListener) {
 
 const api = {
   supported, state: () => S.state, info, devices: () => devs.slice(), log: () => logBuf.slice(),
-  scan, connect, disconnect, send, i2cScan, parseLine, normalize, isFresh, STALE_MS
+  scan, connect, disconnect, send, i2cScan, parseLine, normalize, createRx, isFresh, STALE_MS
 };
 /* тестовый вход строки без транспорта — только в DEMO_MODE (в боевой сборке недоступен; для тестов боевого режима подменяют WebSocket/navigator.serial) */
 if (g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true) {

@@ -177,6 +177,8 @@ function alarmUI(S) {
 
 /* ======================= ИНСПЕКТОР ======================= */
 let insp = null;                                                               // {kind:'sensor'|'node', id, rows:[], o}
+/* ручной пуск / останов ДГУ: у узла «ДГУ» и в инспекторе буферной батареи LTO (узел графа lto и карточка LTO-BAT-BUF). Право CAN_SWITCH_RELAY проверяет renderActs и ещё раз inspAction */
+const DGU_ACTS = [['dgu.start', 'in.dgustart', 'CAN_SWITCH_RELAY', S => S.dgu === 'standby'], ['dgu.stop', 'in.dgustop', 'CAN_SWITCH_RELAY', S => S.dgu !== 'standby']];
 const NODE = {
   in1: { t: 'node.in1', d: 'nd.in1', kv: [['kv.volt', S => fx(S.mU, 1) + ' ' + T('u.kv')], ['kv.state', S => (S.in1 === 'closed' ? (PN().isLive() ? T('sd.load') : T('sd.off')) : T('sd.open')), S => (S.in1 === 'closed' && PN().isLive() ? 'ok' : 'warn')], ['kv.cur', S => fx(S.mI, 0) + ' ' + T('u.a')]], acts: [] },
   in2: { t: 'node.in2', d: 'nd.in2', kv: [['kv.volt', S => fx(S.U, 1) + ' ' + T('u.kv')], ['kv.state', S => (PN().isLive() ? (S.in1 === 'open' ? T('sd.load') : T('sd.standby')) : T('sd.off')), S => (S.in1 === 'open' ? 'warn' : 'ok')]], acts: [] },
@@ -189,7 +191,7 @@ const NODE = {
   s_ir: { sensor: 'MLX90614-IR-01' }, s_cur: { sensor: 'INA219-CUR-01' }, s_vib: { sensor: 'MPU6050-VIB-01' }, lto: { sensor: 'LTO-BAT-BUF', extra: true },
   core: { t: 'node.core', d: 'nd.core', kv: [['kv.guard', S => (S.guard.active ? 'SPOOF FILTERED' : T('sd.standby')), S => (S.guard.active ? 'warn' : 'ok')], ['kv.traw', S => fx(S.Traw, 1) + ' °C', S => (S.guard.active ? 'warn' : '')], ['kv.test', S => fx(S.guard.est, 1) + ' °C'], ['kv.plug', () => ST().plugins.list().filter(p => p.on).length + ' / ' + ST().plugins.list().length]],
     fx: ['|T_ir − T_phys| > 6 °C ∧ ΔI = 0 → SPOOF', 'ΣI_in = ΣI_out'], acts: [['ack', 'al.ack', 'CAN_SWITCH_RELAY', S => S.alarm.active && !S.alarm.acked]] },
-  dgu: { t: 'node.dgu', d: 'nd.dgu', kv: [['kv.state', S => T('sd.' + S.dgu), S => (S.dgu === 'active' ? 'warn' : '')], ['kv.soc', S => Math.round(S.soc) + ' %']], acts: [['dgu.start', 'in.dgustart', 'CAN_SWITCH_RELAY', S => S.dgu === 'standby'], ['dgu.stop', 'in.dgustop', 'CAN_SWITCH_RELAY', S => S.dgu !== 'standby']] }
+  dgu: { t: 'node.dgu', d: 'nd.dgu', kv: [['kv.state', S => T('sd.' + S.dgu), S => (S.dgu === 'active' ? 'warn' : '')], ['kv.soc', S => Math.round(S.soc) + ' %']], acts: DGU_ACTS }
 };
 const HAVE_OF = { 'kv.volt': 'U', 'kv.cur': 'I', 'kv.pow': 'S', 'kv.t': 'T', 'kv.rk': 'Rk', 'kv.f': 'F', 'kv.p': 'Rk', 'kv.rul': 'rul', 'kv.soc': 'soc', 'kv.traw': 'T', 'kv.test': 'T',
   'sc.l.temp': 'T', 'sc.l.rk': 'Rk', 'sc.l.force': 'F', 'sc.l.cur': 'I', 'sc.l.volt': 'U', 'sc.l.pow': 'S', 'sc.l.freq': 'freq', 'sc.l.acc': 'acc', 'sc.l.vdc': 'vdc', 'sc.l.soc': 'soc' };
@@ -197,7 +199,7 @@ const KEEP_OFFLINE = { 'kv.plug': 1, 'kv.setp': 1, 'kv.rulmin': 1 };
 function sensRows(sid) {
   const s = SBY[sid];
   return { t: sid, d: 'sd.' + sid, sensor: sid, kv: s.m.map(m => [m[0], S => (m[2] === 'txt' ? m[1](S) : fx(m[1](S), m[2]) + ' ' + (/^u\./.test(m[3]) ? T(m[3]) : m[3])), S => (m[2] === 'txt' ? (m[4] ? m[4](S) : '') : '')]).concat([['kv.setp', () => s.thr + ' = ' + ST().thr.fmt(s.thr, ST().thr.get(s.thr)) + ' ' + ST().THR[s.thr].unit]]),
-    fx: ({ 'MLX90614-IR-01': ['R_k = K / √F · film', 'ΔP = I² · R_k'], 'INA219-CUR-01': ['S = √3 · U · I / 1000', 'ΣI = 0 (Kirchhoff)'], 'MPU6050-VIB-01': ['a_rms = √(Σa² / N)'], 'LTO-BAT-BUF': ['SoC = Q / Q₀ · 100 %', 'T_LTO ≥ −55 °C'] })[sid], acts: [['calib:' + s.thr, 'cb.btn', 'CAN_EDIT_PINN']] };
+    fx: ({ 'MLX90614-IR-01': ['R_k = K / √F · film', 'ΔP = I² · R_k'], 'INA219-CUR-01': ['S = √3 · U · I / 1000', 'ΣI = 0 (Kirchhoff)'], 'MPU6050-VIB-01': ['a_rms = √(Σa² / N)'], 'LTO-BAT-BUF': ['SoC = Q / Q₀ · 100 %', 'T_LTO ≥ −55 °C'] })[sid], acts: [['calib:' + s.thr, 'cb.btn', 'CAN_EDIT_PINN']].concat(sid === 'LTO-BAT-BUF' ? DGU_ACTS : []) };
 }
 function defOf(t) {
   if (t.kind === 'sensor') return sensRows(t.id);
@@ -254,7 +256,8 @@ function inspAction(a) {
   if (a.indexOf('calib:') === 0) return openCalibration(a.slice(6));
   const need = { transfer: 'CAN_SWITCH_RELAY', return: 'CAN_SWITCH_RELAY', 'dgu.start': 'CAN_SWITCH_RELAY', 'dgu.stop': 'CAN_SWITCH_RELAY', ack: 'CAN_SWITCH_RELAY' }[a];
   if (need && !can(need)) return toast('err', T('perm.t'), T('perm.denied', { perm: need }));
-  if (a === 'ack') { ackAlarm(); } else { const r = PN().act(a); if (!r.ok) toast('warn', T('act.fail'), T(r.reason === 'OFFLINE' ? 'act.offline' : 'act.state')); else if (a === 'dgu.start' || a === 'dgu.stop') { /* журнал пишет мост событий */ } }
+  if (a === 'ack') ackAlarm();
+  else { const r = PN().act(a); if (!r.ok) toast('warn', T('act.fail'), T(r.reason === 'OFFLINE' ? 'act.offline' : 'act.state')); }      // журнал пишет мост событий (ведущая вкладка, автор — по токену команды)
   renderActs(); updateInspector(S, true);
 }
 function ackAlarm() {
@@ -284,7 +287,7 @@ function applyCalibration(ev) {
 }
 
 /* ======================= ЖУРНАЛ АУДИТА ======================= */
-const AU = { period: '30d', from: NaN, to: NaN, user: '', type: '', sort: 'ts', dir: -1, limit: 250 };
+const AU = { period: '30d', from: NaN, to: NaN, user: '', type: '', sec: 'all', sort: 'ts', dir: -1, limit: 250 };      // ЭТАП 5: sec — подраздел журнала (all | users | sensors | pinn | system)
 const TOKS = /\b(IN1|IN2|ATS|DGU|LTO|SUBSTATION)\b/g;
 function tok(s) {
   s = String(s == null ? '' : s); if (!s) return '';
@@ -293,12 +296,18 @@ function tok(s) {
   return s.replace(TOKS, m => T('nt.' + m));
 }
 function evText(e) { const p = Object.assign({}, e.p); if (e.k === 'ev.demo') p.name = T('demo.' + (e.p.name || 'reset')); else if (e.k === 'ev.alarm.ack' && e.p.kind) p.kind = T('al.' + e.p.kind + '.t'); return T(e.k, p); }
-const sev = e => (/^ev\.(alarm\.(heat|false|blackout)|blackout)$/.test(e.k) ? 'err' : /^ev\.(ats|dgu|spoof|alarm|plugin\.(alarm|error))/.test(e.k) || e.cat === 'ROLLBACK' ? 'warn' : e.cat === 'THRESHOLD' || e.cat === 'RBAC' ? 'acc' : '');
-function auditRows() {
+const sev = e => (/^ev\.(alarm\.(heat|false|blackout)|blackout)$/.test(e.k) ? 'err' : e.cat === 'CRASH_TEST' ? (e.nw === 'PASS' ? 'ok' : 'err') : /^ev\.(ats|dgu|spoof|alarm|plugin\.(alarm|error)|hw\.off)/.test(e.k) || e.cat === 'ROLLBACK' ? 'warn' : e.cat === 'THRESHOLD' || e.cat === 'RBAC' || e.cat === 'SENSOR' || e.cat === 'PINN_TRAIN' ? 'acc' : '');
+/* записи за выбранный период, сотрудника и тип события — БЕЗ фильтра по подразделу: по этому набору считаются счётчики подразделов (их сумма = «Все») */
+function auditBase() {
   const now = Date.now(); let L = ST().audit.list().slice();
   if (AU.period === '24h') L = L.filter(e => e.ts >= now - 864e5); else if (AU.period === '30d') L = L.filter(e => e.ts >= now - 30 * 864e5);
   else if (AU.period === 'custom') L = L.filter(e => (isNaN(AU.from) || e.ts >= AU.from) && (isNaN(AU.to) || e.ts <= AU.to + 59999));
   if (AU.user) L = L.filter(e => e.userId === AU.user); if (AU.type) L = L.filter(e => e.cat === AU.type);
+  return L;
+}
+/* таблица и экспорт .CSV: основа + подраздел + сортировка по колонке */
+function auditRows() {
+  let L = auditBase(); if (AU.sec !== 'all') L = L.filter(e => ST().audit.section(e) === AU.sec);
   const d = AU.dir, num = e => +String(e.id).replace(/\D/g, '');
   const key = { tx: e => num(e), ts: e => e.ts, user: e => whoName(e).toLowerCase(), cat: e => T('cat.' + e.cat).toLowerCase(), ev: e => evText(e).toLowerCase() }[AU.sort] || (e => e.ts);
   L.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * d || (b.ts - a.ts); });
@@ -312,11 +321,28 @@ function auditRow(e) {
     '<td data-c="cat"><span class="pill au-cat' + (s ? ' pill-' + s : '') + '">' + esc(T('cat.' + e.cat)) + '</span></td>' +
     '<td data-c="ev"><div class="au-ev"><b>' + esc(evText(e)) + '</b><span>' + esc(tok(e.node)) + '</span></div></td><td class="au-chg" data-c="chg">' + chg + '</td><td class="au-act" data-c="act">' + act + '</td></tr>';
 }
+/* счётчики подразделов: «живые» — пересчитываются при любом событии журнала, в том числе записанном другой вкладкой (Store.sync → abai:audit {remote}) */
+function paintSections() {
+  const box = $('auditSections'); if (!box) return null; const c = ST().audit.counts(auditBase());
+  qa('.au-tab', box).forEach(b => {
+    const k = b.dataset.sec, n = c[k] || 0, em = b.querySelector('.au-n'), on = k === AU.sec;
+    b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; b.dataset.z = n ? '0' : '1';
+    if (em) { const t = String(n), had = em.dataset.v !== undefined; if (em.dataset.v !== t) { em.dataset.v = t; em.textContent = t; if (had) { em.classList.remove('bump'); void em.offsetWidth; em.classList.add('bump'); } } }
+  });
+  return c;
+}
+/* список «Тип события» показывает только категории выбранного подраздела; если выбранный тип в подраздел не входит — фильтр типа сбрасывается */
+function syncTypeOptions() {
+  const sel = $('auditType'); if (!sel) return; const SEC = ST().audit.SECTIONS, list = AU.sec === 'all' ? null : SEC[AU.sec] || [];
+  Array.from(sel.options).forEach(o => { const hide = !!(o.value && list && list.indexOf(o.value) < 0); o.hidden = hide; o.disabled = hide; });
+  if (AU.type && list && list.indexOf(AU.type) < 0) AU.type = ''; sel.value = AU.type;
+}
 function renderAudit() {
   const body = $('auditBody'); if (!body) return;
+  syncTypeOptions(); paintSections();
   const L = auditRows(), all = ST().audit.count(); body.innerHTML = L.slice(0, AU.limit).map(auditRow).join('');
   $('view-audit').dataset.state = L.length ? 'ok' : 'empty'; states('audit');
-  const f = $('auditFoot'); f.textContent = T('a.foot', { n: Math.min(L.length, AU.limit), m: L.length, all }); setT($('cAudit'), String(all));
+  const f = $('auditFoot'); f.textContent = AU.sec === 'all' ? T('a.foot', { n: Math.min(L.length, AU.limit), m: L.length, all }) : T('a.foot.sec', { n: Math.min(L.length, AU.limit), m: L.length, all, sec: T('a.sec.' + AU.sec) }); setT($('cAudit'), String(all));
   qa('#auditTable th[data-sort]').forEach(th => { const on = th.dataset.sort === AU.sort; if (on) th.dataset.dir = AU.dir; else delete th.dataset.dir; const a = th.querySelector('.arr'); if (a) a.textContent = on && AU.dir > 0 ? '↑' : '↓'; });
   qa('#auditPeriod button').forEach(b => b.classList.toggle('on', b.dataset.p === AU.period)); $('auditRange').classList.toggle('on', AU.period === 'custom');
 }
@@ -326,7 +352,11 @@ function fillAuditUsers() {
   sel.innerHTML = opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join(''); sel.value = cur;
 }
 function fio(u) { return u.role === 'jury' ? T('name.jury') : u.fio; }
-function auditFilter(o) { Object.assign(AU, o || {}); if (o && ('from' in o || 'to' in o)) AU.period = AU.period; renderAudit(); }
+function auditFilter(o) {
+  Object.assign(AU, o || {}); if (o && ('from' in o || 'to' in o)) AU.period = AU.period;
+  if (ST().audit.SECTION_IDS.indexOf(AU.sec) < 0) AU.sec = 'all';                                                   // неизвестный подраздел → «Все»
+  renderAudit();
+}
 function rollback(id) {
   const r = ST().audit.rollback(id);
   if (r.ok) { toast('ok', T('a.rbdone'), id); renderAudit(); renderPlugins(); updateCards(0, true); if (g.AppShell && g.AppShell.refreshAccess) g.AppShell.refreshAccess(); }
@@ -370,48 +400,56 @@ function deletePlugin(id) {
 }
 
 /* ======================= МОСТ: события стенда и системы → журнал аудита и уведомления ======================= */
+/* ЭТАП 4: событие подстанции приходит в каждую вкладку, но в журнал его пишет только ВЕДУЩАЯ (detail.remote отсутствует): одна запись, а не по числу вкладок.
+   Автор записи о ручной команде — владелец токена, который её отправил (detail.by); у системных событий автора нет (sys). Уведомления (toast) и перерисовка — в каждой вкладке. */
 function bridge() {
   const on = (n, f) => g.addEventListener(n, e => f(e.detail || {}));
   const L = e => ST().log(e), S = () => PN().state();
+  const lg = (d, e) => { if (d.remote) return; if (d.by && !e.sys) e = Object.assign({ userObj: d.by }, e); L(e); };      // журнал: только ведущая вкладка, автор — по токену команды
+  const refreshCtl = () => { if (insp) { renderActs(); updateInspector(S(), true); } };                              // кнопки инспектора следуют за состоянием подстанции без ожидания такта
   on('abai:auth', d => {
     if (d.type === 'login') { if (!d.restored) L({ cat: 'AUTH', k: 'ev.login', node: '', old: '', nw: d.via || 'password', userObj: d.user }); }   // восстановление после F5 — не новый вход
     else if (d.type === 'logout') L({ cat: 'AUTH', k: 'ev.logout', node: '', old: '', nw: '', userObj: d.user });
   });
   on('abai:pwdrequest', r => L({ cat: 'PWD_RESET', k: 'ev.pwd.req', p: { id: r.id }, node: r.id, old: '', nw: 'PENDING', userObj: DB().byId(r.userId) }));
   on('abai:pwdresolved', d => { const r = d.request; L({ cat: 'PWD_RESET', k: r.status === 'APPROVED' ? 'ev.pwd.ok' : 'ev.pwd.no', p: { id: r.id }, node: r.id, old: 'PENDING', nw: r.status }); });
+  on('abai:pwdused', d => { const r = d.request; L({ cat: 'PWD_RESET', k: 'ev.pwd.used', p: { id: r.id }, node: r.id, old: 'APPROVED', nw: 'USED', userObj: DB().byId(r.userId) }); });   // сотрудник вошёл с временным паролем: запись от его имени (сессии ещё нет)
   on('abai:alarm', d => {
-    if (!d.active || d.acked) return; const s = S();
-    if (d.kind === 'blackout') { L({ sys: true, cat: 'PINN', k: 'ev.blackout', node: 'SUBSTATION', old: '110.2 kV', nw: '0 kV' }); toast('err', T('al.blackout.t'), T('al.blackout.m', { src: T('src.LTO'), soc: Math.round(s.soc) })); }
-    else if (d.kind === 'heat') { L({ sys: true, cat: 'PINN', k: 'ev.alarm.heat', p: { t: fx(d.T, 1), rul: fx(d.rul, 0) }, node: 'A-1', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('err', T('al.heat.t'), T('al.heat.m', { t: fx(d.T, 1), rul: g.I18N.dur(d.rul), src: T('src.' + s.src) })); }
-    else { L({ sys: true, cat: 'PINN', k: 'ev.alarm.false', p: { t: fx(d.T, 1) }, node: 'MLX90614-IR-01', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('warn', T('al.false.t'), T('al.false.m')); }
+    if (!d.active || d.acked) { refreshCtl(); return; } const s = S();
+    if (d.kind === 'blackout') { lg(d, { sys: true, cat: 'PINN', k: 'ev.blackout', node: 'SUBSTATION', old: '110.2 kV', nw: '0 kV' }); toast('err', T('al.blackout.t'), T('al.blackout.m', { src: T('src.LTO'), soc: Math.round(s.soc) })); }
+    else if (d.kind === 'heat') { lg(d, { sys: true, cat: 'PINN', k: 'ev.alarm.heat', p: { t: fx(d.T, 1), rul: fx(d.rul, 0) }, node: 'A-1', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('err', T('al.heat.t'), T('al.heat.m', { t: fx(d.T, 1), rul: g.I18N.dur(d.rul), src: T('src.' + s.src) })); }
+    else { lg(d, { sys: true, cat: 'PINN', k: 'ev.alarm.false', p: { t: fx(d.T, 1) }, node: 'MLX90614-IR-01', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('warn', T('al.false.t'), T('al.false.m')); }
+    refreshCtl();
   });
   on('abai:ats', d => {
-    if (d.auto) { L({ sys: true, cat: 'RELAY', k: 'ev.ats.auto', node: 'ATS', old: 'IN1', nw: 'IN2' }); toast('warn', T('toast.ats'), T('toast.ats.d')); }
-    else if (d.to === 'IN2') { L({ cat: 'RELAY', k: 'ev.ats.manual', node: 'ATS', old: 'IN1', nw: 'IN2' }); toast('ok', T('toast.ats.m'), T('toast.ats.d')); }
-    else { L({ cat: 'RELAY', k: 'ev.ats.back', node: 'ATS', old: 'IN2', nw: 'IN1' }); toast('ok', T('toast.back'), T('src.IN1')); }
+    if (d.auto) { lg(d, { sys: true, cat: 'RELAY', k: 'ev.ats.auto', node: 'ATS', old: 'IN1', nw: 'IN2' }); toast('warn', T('toast.ats'), T('toast.ats.d')); }
+    else if (d.to === 'IN2') { lg(d, { cat: 'RELAY', k: 'ev.ats.manual', node: 'ATS', old: 'IN1', nw: 'IN2' }); toast('ok', T('toast.ats.m'), T('toast.ats.d')); }
+    else { lg(d, { cat: 'RELAY', k: 'ev.ats.back', node: 'ATS', old: 'IN2', nw: 'IN1' }); toast('ok', T('toast.back'), T('src.IN1')); }
+    refreshCtl();
   });
   on('abai:dgu', d => {
-    if (d.state === 'active') { L({ sys: !!d.auto, cat: 'RELAY', k: 'ev.dgu.start', node: 'DGU', old: 'STANDBY', nw: 'ACTIVE' }); toast('warn', T('toast.dgu'), T('toast.dgu.d')); }
-    else if (d.state === 'standby') L({ cat: 'RELAY', k: 'ev.dgu.stop', node: 'DGU', old: 'ACTIVE', nw: 'STANDBY' });
+    if (d.state === 'active') { lg(d, { sys: !!d.auto, cat: 'RELAY', k: 'ev.dgu.start', node: 'DGU', old: 'STANDBY', nw: 'ACTIVE' }); toast('warn', T('toast.dgu'), T('toast.dgu.d')); }
+    else if (d.state === 'standby') lg(d, { cat: 'RELAY', k: 'ev.dgu.stop', node: 'DGU', old: 'ACTIVE', nw: 'STANDBY' });
+    refreshCtl();
   });
-  on('abai:spoof', d => { L({ sys: true, cat: 'PINN', k: 'ev.spoof', p: { raw: fx(d.raw, 1), t: fx(d.filtered, 1) }, node: 'MLX90614-IR-01', old: fx(d.raw, 1) + ' °C', nw: fx(d.filtered, 1) + ' °C' }); toast('warn', 'Kirchhoff Guard · SPOOF FILTERED', T('toast.spoof', { raw: fx(d.raw, 1), t: fx(d.filtered, 1) })); });
+  on('abai:spoof', d => { lg(d, { sys: true, cat: 'PINN', k: 'ev.spoof', p: { raw: fx(d.raw, 1), t: fx(d.filtered, 1) }, node: 'MLX90614-IR-01', old: fx(d.raw, 1) + ' °C', nw: fx(d.filtered, 1) + ' °C' }); toast('warn', 'Kirchhoff Guard · SPOOF FILTERED', T('toast.spoof', { raw: fx(d.raw, 1), t: fx(d.filtered, 1) })); });
   on('abai:scenario', d => {
-    if (d.phase === 'start') { L({ cat: 'PINN', k: 'ev.demo', p: { name: d.name }, node: d.name === 'blackout' ? 'SUBSTATION' : 'MLX90614-IR-01', old: '', nw: d.name.toUpperCase() }); toast('info', T('demo.' + d.name), T('demo.' + d.name + '.d')); }
-    else if (d.phase === 'reset') { L({ cat: 'PINN', k: 'ev.demo', p: { name: 'reset' }, node: 'DEMO', old: String(d.name || '').toUpperCase(), nw: 'OK' }); toast('info', T('demo.reset'), T('demo.reset.d')); }
+    if (d.phase === 'start') { lg(d, { cat: 'PINN', k: 'ev.demo', p: { name: d.name }, node: d.name === 'blackout' ? 'SUBSTATION' : 'MLX90614-IR-01', old: '', nw: d.name.toUpperCase() }); toast('info', T('demo.' + d.name), T('demo.' + d.name + '.d')); }
+    else if (d.phase === 'reset') { lg(d, { cat: 'PINN', k: 'ev.demo', p: { name: 'reset' }, node: 'DEMO', old: String(d.name || '').toUpperCase(), nw: 'OK' }); toast('info', T('demo.reset'), T('demo.reset.d')); }
   });
-  on('abai:plugin-alarm', d => L({ sys: true, cat: 'PLUGIN', k: 'ev.plugin.alarm', p: { id: d.id }, node: d.id, old: '', nw: d.note || 'ALARM' }));
-  on('abai:plugin-error', d => { L({ sys: true, cat: 'PLUGIN', k: 'ev.plugin.error', p: { id: d.id }, node: d.id, old: '', nw: String(d.message).slice(0, 80) }); renderPlugins(); });
+  on('abai:plugin-alarm', d => lg(d, { sys: true, cat: 'PLUGIN', k: 'ev.plugin.alarm', p: { id: d.id }, node: d.id, old: '', nw: d.note || 'ALARM' }));
+  on('abai:plugin-error', d => { lg(d, { sys: true, cat: 'PLUGIN', k: 'ev.plugin.error', p: { id: d.id }, node: d.id, old: '', nw: String(d.message).slice(0, 80) }); renderPlugins(); });
   on('abai:source', d => {
-    if (d.source === 'hw') { const i = g.HardwareLink ? g.HardwareLink.info() : {}; L({ sys: true, cat: 'PINN', k: 'ev.hw.on', p: { src: (i.kind === 'ws' ? i.url : i.label) || 'hw' }, node: 'HARDWARE', old: String(d.prev || '').toUpperCase(), nw: 'ONLINE' }); }
-    else if (d.prev === 'hw') L({ sys: true, cat: 'PINN', k: 'ev.hw.off', node: 'HARDWARE', old: 'ONLINE', nw: d.source === 'sim' ? 'SIM' : 'OFFLINE' });
+    if (d.source === 'hw') { const i = g.HardwareLink ? g.HardwareLink.info() : {}; lg(d, { sys: true, cat: 'SENSOR', k: 'ev.hw.on', p: { src: (i.kind === 'ws' ? i.url : i.label) || 'hw' }, node: 'HARDWARE', old: String(d.prev || '').toUpperCase(), nw: 'ONLINE' }); }
+    else if (d.prev === 'hw') lg(d, { sys: true, cat: 'SENSOR', k: 'ev.hw.off', node: 'HARDWARE', old: 'ONLINE', nw: d.source === 'sim' ? 'SIM' : 'OFFLINE' });
     if (PN().isRunning()) { applyGridFilter(); updateCards(0, true); onSim(S()); }
   });
   on('abai:cmdfail', d => toast('err', T('act.fail'), T('act.sendfail', { name: d.name })));
   on('abai:session', d => { if (d.state === 'refresh') { renderPlugins(); if (insp) renderActs(); } });
   on('abai:sim', () => { /* значения обновляет onSim через опрос ниже */ });
-  on('abai:audit', () => { setT($('cAudit'), String(ST().audit.count())); if (view === 'audit') { fillAuditUsers(); renderAudit(); } });
-  on('abai:thresholds', () => { updateCards(0, true); if (insp) updateInspector(S(), true); });
-  on('abai:plugins', () => { if (view === 'plugins') renderPlugins(); });
+  on('abai:audit', () => { setT($('cAudit'), String(ST().audit.count())); if (view === 'audit') { fillAuditUsers(); renderAudit(); } else paintSections(); });
+  on('abai:thresholds', () => { updateCards(0, true); if (insp) updateInspector(S(), true); });             // в т.ч. уставку изменила другая вкладка (key '*', remote)
+  on('abai:plugins', d => { if (view === 'plugins' || d.remote) renderPlugins(); });                          // в т.ч. плагины изменила другая вкладка
   on('abai:restored', () => { renderGrid(); renderPlugins(); fillAuditUsers(); renderAudit(); });
   on('abai:lang', () => { cards.forEach(c => { c.txt = []; c.fl = ''; }); renderGrid(); fillAuditUsers(); renderAudit(); renderPlugins(); if (insp) inspect(insp.t); });
   on('abai:settings', d => { if (d.key === 'fx') updateCards(0, true); if (d.key === 'tz') renderAudit(); if (d.key === 'theme' || d.key === 'accent') { ST().palette(true); cards.forEach(c => { c.o && (c.o.first = true); }); } });
@@ -423,8 +461,9 @@ function loop(t) {
   const dt = Math.min(0.1, (t - (lastT || t)) / 1000); lastT = t; if (dt <= 0) return; frame++;
   if (ST().get('fps') === 30 && (frame & 1)) return;
   if (!PN().isRunning()) return;
-  if (view === 'grid') { updateCards(dt); drawCards(dt); }
-  if (insp && insp.cv && insp.sid) { const S = PN().state(); insp.o.sp = ST().thr.get(SBY[insp.sid].thr); insp.o.spT = ST().thr.fmt(SBY[insp.sid].thr, insp.o.sp); insp.o.st = S.status[insp.sid] || 'ok'; insp.o.dt = dt; if (!insp.cv._w) fit(insp.cv); spark(insp.cv, insp.o); }
+  const hid = D.hidden === true;                                                                   // ЭТАП 4: вкладка скрыта — спарклайны не рисуем (экономия CPU/батареи); значения карточек остаются актуальными, при возврате лента дорисуется на ближайшем кадре
+  if (view === 'grid') { updateCards(dt); if (!hid) drawCards(dt); }
+  if (!hid && insp && insp.cv && insp.sid) { const S = PN().state(); insp.o.sp = ST().thr.get(SBY[insp.sid].thr); insp.o.spT = ST().thr.fmt(SBY[insp.sid].thr, insp.o.sp); insp.o.st = S.status[insp.sid] || 'ok'; insp.o.dt = dt; if (!insp.cv._w) fit(insp.cv); spark(insp.cv, insp.o); }
 }
 function start() { if (run) return; run = true; lastT = 0; raf = requestAnimationFrame(loop); }
 function stop() { run = false; cancelAnimationFrame(raf); }
@@ -452,11 +491,17 @@ function init() {
   on('auditPeriod', 'click', e => { const b = e.target.closest('[data-p]'); if (!b) return; AU.period = b.dataset.p; if (AU.period === 'custom' && isNaN(AU.from)) { AU.from = Date.now() - 7 * 864e5; AU.to = Date.now(); $('auditFrom').value = ST().toInput(AU.from); $('auditTo').value = ST().toInput(AU.to); } renderAudit(); });
   on('auditFrom', 'change', e => { AU.from = ST().fromInput(e.target.value); renderAudit(); }); on('auditTo', 'change', e => { AU.to = ST().fromInput(e.target.value); renderAudit(); });
   on('auditUser', 'change', e => { AU.user = e.target.value; renderAudit(); }); on('auditType', 'change', e => { AU.type = e.target.value; renderAudit(); });
+  on('auditSections', 'click', e => { const b = e.target.closest('[data-sec]'); if (b) auditFilter({ sec: b.dataset.sec }); });
+  on('auditSections', 'keydown', e => {                                                                           // WAI-ARIA tablist: ← → Home End
+    const tabs = qa('#auditSections .au-tab'), i = tabs.indexOf(e.target.closest('.au-tab')); if (i < 0) return;
+    const j = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i + tabs.length - 1) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1; if (j < 0) return;
+    e.preventDefault(); auditFilter({ sec: tabs[j].dataset.sec }); tabs[j].focus();
+  });
   on('auditTable', 'click', e => {
     const th = e.target.closest('th[data-sort]'); if (th) { const k = th.dataset.sort; if (AU.sort === k) AU.dir = -AU.dir; else { AU.sort = k; AU.dir = k === 'ts' || k === 'tx' ? -1 : 1; } return renderAudit(); }
     const b = e.target.closest('[data-rb]'); if (b && !b.disabled) rollback(b.dataset.rb);
   });
-  on('auditCsv', 'click', () => { const L = auditRows(), csv = ST().audit.csv(L); ST().backup.download('arctic-busbar-audit-' + ST().fmtDT(Date.now()).replace(/[: ]/g, '-') + '.csv', csv, 'text/csv;charset=utf-8'); toast('ok', T('a.csvdone'), T('a.foot', { n: L.length, m: L.length, all: ST().audit.count() })); });
+  on('auditCsv', 'click', () => { const L = auditRows(), csv = ST().audit.csv(L); ST().backup.download('arctic-busbar-audit-' + (AU.sec === 'all' ? '' : AU.sec + '-') + ST().fmtDT(Date.now()).replace(/[: ]/g, '-') + '.csv', csv, 'text/csv;charset=utf-8'); toast('ok', T('a.csvdone'), T('a.foot', { n: L.length, m: L.length, all: ST().audit.count() })); });
   /* плагины */
   on('btnAddPlugin', 'click', () => { if (!can('CAN_MANAGE_PLUGINS')) return toast('err', T('perm.t'), T('perm.denied', { perm: 'CAN_MANAGE_PLUGINS' })); openPluginEditor(null); });
   on('plugList', 'change', e => { const i = e.target.closest('[data-pl-on]'); if (i) togglePlugin(i.dataset.plOn, i.checked, i); });
@@ -466,7 +511,7 @@ function init() {
   g.addEventListener('abai:sim', e => onSim(e.detail));
   g.addEventListener('abai:auth', e => { const d = e.detail || {}; if (d.type === 'login') { cards.forEach(c => { c.vals = []; c.txt = []; c.fl = ''; if (c.o) { c.o.first = true; c.o.rng = null; } }); renderGrid(); renderPlugins(); fillAuditUsers(); renderAudit(); start(); } else if (d.type === 'logout') { stop(); closeInspector(); $('alarm').hidden = true; } });
 }
-function stats() { return { draws, frame, view, running: run, inspector: insp ? insp.t : null, cards: cards.length, audit: auditRows().length }; }
+function stats() { return { draws, frame, view, running: run, inspector: insp ? insp.t : null, cards: cards.length, audit: auditRows().length, sec: AU.sec }; }
 
 g.ScadaUI = { init, setView, renderGrid, renderAudit, renderPlugins, inspect, closeInspector, inspectorTarget: () => (insp ? insp.t : null), openCalibration, openPluginEditor, auditFilter, evText, whoName, tok, can, stats, start, stop, ackAlarm, rollback, fio };
 init();

@@ -22,7 +22,7 @@ LANGS = ['ru', 'en', 'zh', 'kk', 'be', 'uk']
 PSV = ROOT / 'tools' / 'i18n' / 'dict.psv'
 ENGINE = ROOT / 'tools' / 'i18n' / 'i18n.engine.js'
 OUT = ROOT / 'scripts' / 'core' / 'i18n.js'
-DYNAMIC = ('cat.', 'role.', 'pd.', 'tz.', 'th.', 'tag.', 'ev.', 'st.', 'src.', 'perm.', 'u.', 'sev.', 'via.', 'node.', 'nt.', 'sd.', 'thr.', 'kv.', 'sc.', 'nd.', 'in.', 'toast.', 'a.rb.', 'badge.', 'nav.', 'demo.', 'p.c', 'al.', 'dock.')  # ключи собираются в коде: 'cat.' + cat
+DYNAMIC = ('cat.', 'role.', 'pd.', 'tz.', 'th.', 'tag.', 'ev.', 'st.', 'src.', 'perm.', 'u.', 'sev.', 'via.', 'node.', 'nt.', 'sd.', 'thr.', 'kv.', 'sc.', 'nd.', 'in.', 'toast.', 'a.rb.', 'badge.', 'nav.', 'demo.', 'p.c', 'al.', 'dock.', 'pn.e.', 'pn.st.', 'pn.cls.', 'pt.d.', 'tr.src.')  # ключи собираются в коде: 'cat.' + cat
 
 PH = re.compile(r'\{(\w+)\}')
 
@@ -59,7 +59,7 @@ def scan_used():
     pat_html = re.compile(r'data-i18n(?:-html|-ph|-title|-aria)?="([^"]+)"')
     pat_js = re.compile(r"""(?<![\w.$])(?:I18N\.t|TT|tt|T|t)\(\s*['"]([\w.\-]+)['"]""")
     pat_k = re.compile(r"""\bk:\s*['"]([\w.\-]+)['"]""")                 # записи журнала: {k: 'ev.login'}
-    pat_s = re.compile(r"""['"]((?:ev|nt|al|cb|rq|pf|rb|st|set|p|g|a|insp|sd|src|perm|via|kv|nd|in|sc|toast|thr|cr|auth|cam|qr|rcv|common|act|name|badge|role|cat|demo|dock|nav|tag|tz|th|node|grid|core|pd|u)\.[\w.\-]+)['"]""")
+    pat_s = re.compile(r"""['"]((?:ev|nt|al|cb|rq|pf|rb|st|set|p|g|a|insp|sd|src|perm|via|kv|nd|in|sc|toast|thr|cr|auth|cam|qr|rcv|common|act|name|badge|role|cat|demo|dock|nav|tag|tz|th|node|grid|core|pd|u|pn|pt|tr)\.[\w.\-]+)['"]""")
     for f in files:
         txt = f.read_text(encoding='utf-8')
         pats = [pat_html] if f.suffix == '.html' else [pat_js, pat_k, pat_s]

@@ -20,6 +20,7 @@ body.locked #app{visibility:hidden;pointer-events:none}                        /
 #app[data-view=graph] #rbInd{transform:translateY(40px)}
 #app[data-view=audit] #rbInd{transform:translateY(80px)}
 #app[data-view=plugins] #rbInd{transform:translateY(120px)}
+#app[data-view=pinn] #rbInd{transform:translateY(160px)}
 .rb-tip{position:absolute;left:calc(100% + 12px);top:50%;z-index:30;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--radius);white-space:nowrap;font-size:12px;font-weight:500;color:var(--foreground);
   opacity:0;pointer-events:none;translate:-4px -50%;transition:opacity 140ms,translate 200ms var(--ease)}
 .rb-btn:hover .rb-tip,.rb-btn:focus-visible .rb-tip{opacity:1;translate:0 -50%;transition-delay:.28s}
@@ -158,7 +159,7 @@ body.locked #app{visibility:hidden;pointer-events:none}                        /
   .vwrap{padding:12px 12px 20px}
   #demoMenu{top:50px;right:8px;left:8px;width:auto}
   #alarm{margin:8px 8px 0;padding:8px 8px 8px 12px}
-  #mdock{position:fixed;z-index:30;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:repeat(5,1fr);align-items:stretch;
+  #mdock{position:fixed;z-index:30;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:repeat(6,1fr);align-items:stretch;
     padding:5px;border-radius:20px;border:1px solid var(--border-strong);background:var(--popover);
     -webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);box-shadow:var(--spec)}
   .md-btn{position:relative;display:grid;place-items:center;gap:3px;padding:6px 0 4px;border:0;border-radius:10px;background:transparent;color:var(--subtle);font-size:10.5px;font-weight:500;line-height:1;min-width:0;transition:color var(--dur),background var(--dur)}

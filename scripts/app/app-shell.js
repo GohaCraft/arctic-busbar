@@ -1,5 +1,5 @@
 /* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/app-shell.js  (каркас #app)
-   • Переключение видов (Ribbon / Bottom Dock / клавиши 1–4), заголовок раздела, старт и остановка графа только на виде «Граф».
+   • Переключение видов (Ribbon / Bottom Dock / клавиши 1–5), заголовок раздела, старт и остановка графа только на виде «Граф».
    • Менеджер окон (профиль, настройки, калибровка, плагин, отчёт): плавное открытие, фокус-ловушка, Esc, клик по фону, возврат фокуса.
    • Тосты, живые часы (пояс из Store), меню «Испытания стенда» (ТОЛЬКО DEMO_MODE: иначе кнопки и меню удалены из DOM), отчёт для Claude со stack trace и 5 последними пакетами телеметрии.
    • ПРОФИЛЬ (#mProfile): карточка сотрудника, таймеры сессии (прошло / до автовыхода), «Подключить телефон»: личный QR + 6-значный PIN выпускаются ПО НАЖАТИЮ на 90 с
@@ -25,8 +25,8 @@ const fioOf = u => (u && u.role === 'jury' ? T('name.jury') : (u && u.fio) || '�
 const TR = { 'А': 'A', 'Б': 'B', 'В': 'V', 'Г': 'G', 'Д': 'D', 'Е': 'E', 'Ё': 'E', 'Ж': 'Z', 'З': 'Z', 'И': 'I', 'Й': 'Y', 'К': 'K', 'Л': 'L', 'М': 'M', 'Н': 'N', 'О': 'O', 'П': 'P', 'Р': 'R', 'С': 'S', 'Т': 'T', 'У': 'U', 'Ф': 'F', 'Х': 'K', 'Ц': 'T', 'Ч': 'C', 'Ш': 'S', 'Щ': 'S', 'Ы': 'Y', 'Э': 'E', 'Ю': 'Y', 'Я': 'Y' };
 const latinUi = () => { const l = g.I18N.get(); return l === 'en' || l === 'zh'; };
 const initials = u => fioOf(u).split(/[\s.]+/).filter(Boolean).slice(0, 2).map(s => s[0]).join('').toUpperCase().replace(/[А-ЯЁ]/g, c => (latinUi() ? TR[c] : c) || c) || '—';
-const VIEWS = ['grid', 'graph', 'audit', 'plugins'];
-const S = { view: 'grid', via: '', stack: [], menu: false, tmp: {}, lastErr: null, ph: null, phT: 0, phKey: '' };
+const VIEWS = ['grid', 'graph', 'audit', 'plugins', 'pinn'];
+const S = { view: 'grid', via: '', stack: [], menu: false, pend: -1, lastErr: null, ph: null, phT: 0, phKey: '' };   // pend: число заявок «в ожидании» на прошлой перерисовке (новая заявка из другой вкладки → уведомление)
 
 /* ======================= буфер обмена ======================= */
 function copy(text, label) {
@@ -71,7 +71,7 @@ D.addEventListener('keydown', e => {
   if (B.classList.contains('locked')) return;
   if (e.key === 'Escape') { if (S.menu) return closeMenu(true); const id = topWnd(); if (id) return closeWnd(id); if (SU().inspectorTarget()) SU().closeInspector(); return; }
   const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable); if (typing || e.ctrlKey || e.metaKey || e.altKey || S.stack.length) return;
-  const n = '1234'.indexOf(e.key); if (n >= 0) { show(VIEWS[n]); return; }
+  const n = '12345'.indexOf(e.key); if (n >= 0) { show(VIEWS[n]); return; }
   if (e.key === ',') openSettings(); else if (e.key === 'p' || e.key === 'P') openProfile('id');
 });
 
@@ -85,7 +85,7 @@ function show(v) {
   qa('#mdock .md-btn[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v));
   const t = $('secTitle'); t.setAttribute('data-i18n', 'nav.' + v); t.textContent = T('nav.' + v);
   if (was !== v && SU().inspectorTarget()) SU().closeInspector();
-  SU().setView(v); $('main').scrollTop = 0;
+  SU().setView(v); if (g.TrainerUI) g.TrainerUI.setView(v); $('main').scrollTop = 0;
   if (g.ObsidianGraph) { if (v === 'graph') requestAnimationFrame(() => requestAnimationFrame(() => { g.ObsidianGraph.start(); g.ObsidianGraph.resize(); })); else g.ObsidianGraph.stop(); }
   updateCfg();
 }
@@ -210,28 +210,32 @@ function toggleRbac(input) {
 }
 
 /* ======================= Заявки на сброс пароля ======================= */
+/* ЭТАП 4: временный пароль больше не живёт в памяти вкладки (S.tmp пропадал при F5). Администратор получает его у «сервера»: UsersDB.tempFor(id, Bearer) читает
+   запечатанную запись abai.db.tmp_plain — по токену администратора и только пока сотрудник не вошёл с этим паролем (тогда заявка помечается «использован»). */
 function renderRequests() {
   const body = $('pwdBody'); if (!body) return; const admin = isAdmin();
   $('rqLock').hidden = admin; $('pwdTable').hidden = !admin;
   const L = admin ? DB().allRequests().slice().sort((a, b) => (a.status === 'PENDING' ? 0 : 1) - (b.status === 'PENDING' ? 0 : 1) || b.ts - a.ts) : [];
   $('rqEmpty').hidden = !admin || L.length > 0;
   body.innerHTML = L.map(r => {
-    const tmp = S.tmp[r.id], pill = r.status === 'APPROVED' ? 'pill-ok' : r.status === 'REJECTED' ? 'pill-err' : 'pill-warn';
-    return '<tr data-id="' + esc(r.id) + '"><td class="rq-info"><b>' + esc(r.fio) + ' <span class="mono">ID ' + esc(r.code) + '</span></b><span>' + esc(r.text) + '</span><span class="mono">' + esc(r.id) + ' · ' + ST().fmtDT(r.ts) + '</span></td>' +
-      '<td class="rq-acts">' + (r.status === 'PENDING' ? '<button type="button" class="btn btn-pri btn-sm" data-res="1" data-id="' + esc(r.id) + '">' + esc(T('rq.approve')) + '</button><button type="button" class="btn btn-sm" data-res="0" data-id="' + esc(r.id) + '">' + esc(T('rq.reject')) + '</button>' : '<span class="pill ' + pill + '">' + esc(T('st.' + r.status)) + '</span>') + '</td>' +
-      (tmp ? '<td class="rq-tmp"><span>' + esc(T('rq.tmp')) + '</span><b>' + esc(tmp) + '</b><button type="button" class="btn btn-sm" data-copy="' + esc(tmp) + '">' + ico('copy') + '<span>' + esc(T('common.copy')) + '</span></button></td>' : '') + '</tr>';
+    const tmp = r.status === 'APPROVED' && !r.used ? DB().tempFor(r.id, bearer()) : '', pill = r.status === 'APPROVED' ? 'pill-ok' : r.status === 'REJECTED' ? 'pill-err' : 'pill-warn';
+    return '<tr data-id="' + esc(r.id) + '" data-st="' + esc(r.status) + '"><td class="rq-info"><b>' + esc(r.fio) + ' <span class="mono">ID ' + esc(r.code) + '</span></b><span>' + esc(r.text) + '</span><span class="mono">' + esc(r.id) + ' · ' + ST().fmtDT(r.ts) + '</span></td>' +
+      '<td class="rq-acts">' + (r.status === 'PENDING' ? '<button type="button" class="btn btn-pri btn-sm" data-res="1" data-id="' + esc(r.id) + '">' + esc(T('rq.approve')) + '</button><button type="button" class="btn btn-sm" data-res="0" data-id="' + esc(r.id) + '">' + esc(T('rq.reject')) + '</button>' : '<span class="pill ' + pill + '">' + esc(T('st.' + r.status)) + '</span>' + (r.used ? '<span class="pill" data-used="1" title="' + esc(r.usedTs ? ST().fmtDT(r.usedTs) : '') + '">' + esc(T('rq.used')) + '</span>' : '')) + '</td>' +
+      (tmp ? '<td class="rq-tmp"><span>' + esc(T('rq.tmp')) + '</span><b data-tmp="1">' + esc(tmp) + '</b><button type="button" class="btn btn-sm" data-copy="' + esc(tmp) + '">' + ico('copy') + '<span>' + esc(T('common.copy')) + '</span></button></td>' : '') + '</tr>';
   }).join('');
   refreshBadges();
 }
 function resolveReq(id, approve) {
   const u = me(); if (!isAdmin()) return toast('err', T('perm.t'), T('rq.lock'));
   const r = DB().resolve(id, approve, u && u.fio, bearer()); if (!r.ok) return;
-  if (r.tempPassword) S.tmp[id] = r.tempPassword; renderRequests();
+  renderRequests();
   toast(approve ? 'ok' : 'info', T(approve ? 'rq.approved' : 'rq.rejected'), r.request.fio);
 }
+/* красные бейджи «заявок в ожидании»: на ленте (#cPwd), у вкладки профиля (#pfReqCount) и на мобильной кнопке профиля (#cPwdM) */
 function refreshBadges() {
-  const n = isAdmin() ? DB().pending().length : 0, b = $('cPwd'), p = $('pfReqCount');
-  if (b) { b.hidden = !n; b.textContent = String(n); } if (p) { p.hidden = !n; p.textContent = String(n); }
+  const n = isAdmin() ? DB().pending().length : 0;
+  [['cPwd', n], ['cPwdM', n], ['pfReqCount', n]].forEach(a => { const b = $(a[0]); if (!b) return; const s = String(a[1]); b.hidden = !a[1]; if (b.textContent !== s) b.textContent = s; });
+  const was = S.pend; S.pend = n; return was;
 }
 function refreshAccess() { fillProfile(); renderRbac(); renderRequests(); if (SU().inspectorTarget()) SU().inspect(SU().inspectorTarget()); SU().renderAudit(); SU().renderPlugins(); }
 
@@ -279,7 +283,7 @@ function initSettings() {
   on('#btnResetDemo', 'click', e => {
     if (!DEMO) return;
     const b = e.currentTarget, sp = b.querySelector('span');
-    if (b.dataset.arm === '1') { clearTimeout(rstTimer); b.dataset.arm = '0'; sp.textContent = T('set.rst.b'); ST().backup.resetDemo(); S.tmp = {}; toast('ok', T('set.rst.done'), ''); return; }
+    if (b.dataset.arm === '1') { clearTimeout(rstTimer); b.dataset.arm = '0'; sp.textContent = T('set.rst.b'); ST().backup.resetDemo(); toast('ok', T('set.rst.done'), ''); return; }
     b.dataset.arm = '1'; sp.textContent = T('set.rst.sure'); rstTimer = setTimeout(() => { b.dataset.arm = '0'; sp.textContent = T('set.rst.b'); }, 3500);
   });
 }
@@ -302,10 +306,10 @@ g.addEventListener('unhandledrejection', e => { const r = e.reason; S.lastErr = 
 
 /* ======================= события ======================= */
 function onLogin(d) {
-  S.via = d.via || 'password'; S.tmp = {}; closeAll(true); closeMenu(); show('grid'); fillProfile(); refreshAccess(); startClock();
+  S.via = d.via || 'password'; S.pend = -1; closeAll(true); closeMenu(); show('grid'); fillProfile(); refreshAccess(); startClock();
   const n = isAdmin() ? DB().pending().length : 0; if (n) setTimeout(() => toast('warn', T('rq.new', { n }), T('rq.new.d')), 900);
 }
-function onLogout() { closeAll(true); closeMenu(); S.ph = null; S.phT = 0; phoneClear(); phoneShow('idle'); if (g.ObsidianGraph) g.ObsidianGraph.stop(); S.view = 'grid'; S.via = ''; S.tmp = {}; qa('#toasts .toast').forEach(t => dismiss(t, true)); }
+function onLogout() { closeAll(true); closeMenu(); S.ph = null; S.phT = 0; phoneClear(); phoneShow('idle'); if (g.ObsidianGraph) g.ObsidianGraph.stop(); S.view = 'grid'; S.via = ''; S.pend = -1; { const b = $('pwdBody'); if (b) b.innerHTML = ''; } refreshBadges(); S.pend = -1; qa('#toasts .toast').forEach(t => dismiss(t, true)); }
 function init() {
   show('grid'); initMenu(); initSettings();
   /* профиль */
@@ -326,11 +330,14 @@ function init() {
     if (k === 'theme' || k === 'accent') S.phKey = '';
     if (k === 'tz') paintClock();                                         // смена часового пояса видна сразу, не ждёт следующей секунды
   });
-  g.addEventListener('abai:restored', () => { S.tmp = {}; syncSettings(); if (me()) { fillProfile(); renderRbac(); renderRequests(); } });
+  g.addEventListener('abai:restored', () => { syncSettings(); if (me()) { fillProfile(); renderRbac(); renderRequests(); } });
   g.addEventListener('abai:pwdrequest', () => { renderRequests(); if (isAdmin()) toast('warn', T('rq.new', { n: DB().pending().length }), T('rq.new.d')); });
   g.addEventListener('abai:pwdresolved', () => renderRequests());
+  g.addEventListener('abai:pwdused', () => renderRequests());                     // сотрудник вошёл с временным паролем: у администратора пароль исчезает, заявка получает отметку «использован»
   g.addEventListener('abai:audit', () => dbStat());
-  g.addEventListener('storage', e => { if (e.key === 'abai.pwd_requests' && me()) renderRequests(); });
+  /* ЭТАП 4: изменения «серверной БД» из другой вкладки этого браузера (Store.sync): заявки / временные пароли и матрица прав обновляются без перезагрузки */
+  g.addEventListener('abai:pwdsync', () => { const was = S.pend; renderRequests(); if (me() && isAdmin() && was >= 0 && S.pend > was) toast('warn', T('rq.new', { n: S.pend }), T('rq.new.d')); dbStat(); });
+  g.addEventListener('abai:rbac', e => { if (e.detail && e.detail.remote && me()) refreshAccess(); });
   const fxOn = ST().get('fx'); const gf = $('gShowF'); if (gf) gf.checked = !!fxOn;
   syncSettings();
 }

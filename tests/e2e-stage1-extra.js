@@ -1,5 +1,5 @@
 /* ARCTIC BUSBAR AI v2.4.0-prod: tests/e2e-stage1-extra.js
-   Дополнительный набор (24 проверки): окна кода ±30 с, камера (fake device), file://, мобильный #app без переполнения, клавиатура.
+   Дополнительный набор (27 проверок): окна кода ±30 с, камера (fake device; с BarcodeDetector и без него), file://, мобильный #app без переполнения, клавиатура.
    Запуск (из корня проекта):
      python3 -m http.server 8765 --bind 127.0.0.1 &            # сервер статики
      NODE_PATH=$(npm root -g) node tests/e2e-stage1-extra.js                  # нужен playwright (npm i -g playwright) и Chromium
@@ -36,8 +36,10 @@ async function mk(browser, opts) { const ctx = await browser.newContext(opts); c
   ok(/#abai-qr=/.test(after[2]) && after[2] !== w.url0 && after[2].indexOf(after[1]) < 0, 'ссылка QR выпущена заново (новый токен) и не содержит кода', after[2].slice(0, 60));
   await ctx.close();
 
-  console.log('\n[B] Камера: оверлей сканера (fake device)');
+  /* этап 4: оверлей камеры открывается только там, где код можно распознать (есть BarcodeDetector); в headless Chromium его нет — подменяем */
+  console.log('\n[B] Камера: оверлей сканера (fake device, BarcodeDetector подменён)');
   ({ ctx, page, logs } = await mk(browser, { viewport: { width: 1440, height: 900 }, permissions: ['camera'] }));
+  await ctx.addInitScript(() => { window.BarcodeDetector = class { static async getSupportedFormats() { return ['qr_code']; } async detect() { return []; } }; });
   await page.goto(URL); await sleep(1000); await page.click('#qrBtn'); await sleep(900); await page.click('#drawer .tabs [data-tab="phone"]'); await sleep(400);
   await page.click('#camBtn'); await sleep(1500);
   const cam = await page.evaluate(() => ({ vis: !document.getElementById('cam').hidden, msg: document.getElementById('camMsg').textContent, hasStream: !!document.getElementById('camVideo').srcObject }));
@@ -46,6 +48,15 @@ async function mk(browser, opts) { const ctx = await browser.newContext(opts); c
   await page.click('#camClose'); await sleep(400);
   ok(await page.evaluate(() => document.getElementById('cam').hidden && !document.getElementById('camVideo').srcObject), 'закрытие останавливает камеру и скрывает оверлей');
   ok(logs.length === 0, 'консоль чистая (камера)', logs.join(' | ')); await ctx.close();
+
+  console.log('\n[B2] Камера без BarcodeDetector (Firefox / Safari): вместо пустого видео — подсказка');
+  ({ ctx, page, logs } = await mk(browser, { viewport: { width: 1440, height: 900 }, permissions: ['camera'] }));
+  await page.goto(URL); await sleep(1000); await page.click('#qrBtn'); await sleep(900); await page.click('#drawer .tabs [data-tab="phone"]'); await sleep(400);
+  await page.click('#camBtn'); await sleep(600);
+  const cam2 = await page.evaluate(() => { const m = document.getElementById('qrMsg'); return { ov: !document.getElementById('cam').hidden, stream: !!document.getElementById('camVideo').srcObject, msg: m.hidden ? '' : m.textContent.trim(), want: I18N.t('cam.nodet') }; });
+  ok(!cam2.ov && !cam2.stream, 'оверлей не открывается и камера не включается: распознать код всё равно нечем', JSON.stringify(cam2));
+  ok(cam2.msg === cam2.want && cam2.msg.length > 20, 'сразу показана подсказка: штатная камера телефона или ввод 6 цифр', cam2.msg.slice(0, 60));
+  ok(logs.length === 0, 'консоль чистая (камера без детектора)', logs.join(' | ')); await ctx.close();
 
   console.log('\n[C] Открытие файла напрямую (file://)');
   ({ ctx, page, logs } = await mk(browser, { viewport: { width: 1440, height: 900 } }));

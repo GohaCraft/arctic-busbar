@@ -1,5 +1,5 @@
 /* ARCTIC BUSBAR AI v2.4.0-prod: tests/e2e-stage2-app.js
-   Набор ЭТАПА 2 (адаптирован под этап 3) — внутренний интерфейс #app: каркас (Ribbon / статус-бар / Workspace / Inspector), матрица датчиков, граф Obsidian,
+   Набор ЭТАПА 2 (адаптирован под этапы 3–5: пятый раздел «Обучение PINN» в Ribbon и шестая кнопка нижнего Dock) — внутренний интерфейс #app: каркас (Ribbon / статус-бар / Workspace / Inspector), матрица датчиков, граф Obsidian,
    три демо-сценария, журнал аудита с откатом, плагины, окно «Профиль» («Подключить телефон»: личный QR-токен и PIN по нажатию, RBAC, заявки), окно «Настройки» (темы, акцент, 6 языков, бэкап),
    телефон 390×844 (верхняя полоса, нижний Dock, карточки вместо таблиц), 0 ошибок консоли / 0 запросов 404.
    Запуск (из корня проекта):
@@ -63,7 +63,7 @@ const nodePos = (page, pred) => page.evaluate(pr => {
     ok(lay.tph === 40, 'Стеклянный статус-бар высотой 40 px (на телефоне — 42, см. блок 15)', String(lay.tph));
     ok(Math.abs(lay.mnw - (lay.vw - 48)) <= 1, 'Workspace занимает всё остальное по ширине (100 %)', lay.mnw + ' / ' + (lay.vw - 48));
     ok(lay.sel === 0, 'в шапке нет <select>');
-    ok(lay.nav === 4, '4 раздела в Ribbon: датчики, граф, аудит, плагины');
+    ok(lay.nav === 5 && (await page.evaluate(() => [...document.querySelectorAll('#rbNav button')].map(b => b.dataset.view).join())) === 'grid,graph,audit,plugins,pinn', '5 разделов в Ribbon (этап 5): датчики, граф, аудит, плагины, обучение PINN');
     ok(lay.gear === 1 && lay.hasCrash, 'одна шестерёнка «Настройки» и кнопка быстрого отчёта');
     ok(/^[А-ЯA-Z]{2}$/.test(lay.ava), 'кнопка профиля с аватаром-инициалами', lay.ava);
     ok(lay.inspX >= lay.vw - 2, 'Inspector спрятан за правым краем (translateX)', String(lay.inspX));
@@ -499,10 +499,10 @@ const nodePos = (page, pred) => page.evaluate(pr => {
     ({ ctx, page, logs } = await fresh(browser, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })); await loginAs(page, 'eng.rza', 'admin123', true);
     const m = await page.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(); return { top: Math.round(r('top').height), rb: getComputedStyle(document.getElementById('ribbon')).display, dock: r('mdock').height, dockBtns: document.querySelectorAll('#mdock button').length, dockPos: getComputedStyle(document.getElementById('mdock')).position, sw: document.documentElement.scrollWidth, vw: innerWidth, bd: getComputedStyle(document.getElementById('mdock')).backdropFilter || getComputedStyle(document.getElementById('mdock')).webkitBackdropFilter }; });
     ok(m.top === 42, 'верхняя стеклянная полоса 42 px', JSON.stringify(m)); ok(m.rb === 'none', 'левый Ribbon на телефоне скрыт');
-    ok(m.dockPos === 'fixed' && m.dockBtns === 5 && m.dock >= 50 && /blur/.test(m.bd), 'нижний Dock: фиксированный, «морозное» стекло, 5 кнопок (датчики, граф, аудит, плагины, настройки)', JSON.stringify(m));
+    ok(m.dockPos === 'fixed' && m.dockBtns === 6 && m.dock >= 50 && /blur/.test(m.bd), 'нижний Dock: фиксированный, «морозное» стекло, 6 кнопок (датчики, граф, аудит, плагины, обучение, настройки)', JSON.stringify(m));
     ok(m.sw <= m.vw, 'нет горизонтального переполнения на главной');
     await shot(page, 's2_m_grid.png');
-    for (const v of ['graph', 'audit', 'plugins', 'grid']) { await page.tap('#mdock [data-view="' + v + '"]'); await sleep(900); ok(await page.evaluate(v => document.getElementById('app').dataset.view === v && document.documentElement.scrollWidth <= innerWidth, v), 'Dock → «' + v + '», без боковой прокрутки'); if (v === 'graph') await shot(page, 's2_m_graph.png'); if (v === 'audit') await shot(page, 's2_m_audit.png'); if (v === 'plugins') await shot(page, 's2_m_plugins.png'); }
+    for (const v of ['graph', 'audit', 'plugins', 'pinn', 'grid']) { await page.tap('#mdock [data-view="' + v + '"]'); await sleep(900); ok(await page.evaluate(v => document.getElementById('app').dataset.view === v && document.documentElement.scrollWidth <= innerWidth, v), 'Dock → «' + v + '», без боковой прокрутки'); if (v === 'graph') await shot(page, 's2_m_graph.png'); if (v === 'audit') await shot(page, 's2_m_audit.png'); if (v === 'plugins') await shot(page, 's2_m_plugins.png'); }
     await page.tap('#mdock [data-view="audit"]'); await sleep(700);
     const au = await page.evaluate(() => { const th = document.querySelector('#auditTable thead'), tr = document.querySelector('#auditBody tr'), cs = tr && getComputedStyle(tr); return { th: th ? getComputedStyle(th).display : 'none', trDisp: cs && cs.display, w: tr && Math.round(tr.getBoundingClientRect().width), vw: innerWidth }; });
     ok(au.th === 'none' && au.trDisp !== 'table-row' && au.w <= au.vw - 8, 'таблица аудита → стек-карточки', JSON.stringify(au));

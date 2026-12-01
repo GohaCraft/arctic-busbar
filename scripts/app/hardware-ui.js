@@ -5,7 +5,10 @@
    шлюз FastAPI (WebSocket) · последний пакет и журнал обмена · вкладка «Инструкция для инженеров» (статическая разметка в index.html).
    После F5 канал восстанавливается из sessionStorage ('abai.s.hwlast', стирается при выходе): WebSocket и ранее разрешённый COM-порт открываются без жеста.
    При выходе из системы канал закрывается. Все тексты — через I18N (ключи hw.*, core.*); коды ошибок транспорта переводятся здесь.
-   API: window.HardwareUI = { open, refresh, devices } */
+   ЭТАП 5: блок «Автораспознавание датчиков (Plug-and-Play)»: карточка на каждый распознанный датчик (Store.sensors) с цепочкой «модель и шина → роль → формула PINN → узел топологии»,
+   точностью / диапазоном / единицами и признаком «данные идут». В DEMO_MODE — кнопка «Подключить и распознать датчик» (имитация горячего подключения, шаги цепочки загораются по очереди);
+   в боевой сборке кнопки нет. Кнопка «Забыть» — только с правом CAN_EDIT_PINN. Логика распознавания — sensor-autodetect.js (здесь только отрисовка).
+   API: window.HardwareUI = { open, refresh, devices, renderPnp } */
 (function (g) {
 'use strict';
 const D = document, $ = id => D.getElementById(id), T = (k, p) => g.I18N.t(k, p);
@@ -15,7 +18,7 @@ const SS = { get: k => { try { return g.sessionStorage.getItem(k); } catch (e) {
 const EXPECT = [{ n: 0x5A, name: 'MLX90614', k: 'hw.i2c.ir' }, { n: 0x40, name: 'INA219', k: 'hw.i2c.cur' }, { n: 0x68, name: 'MPU6050', k: 'hw.i2c.vib' }];
 const ERR_KEYS = ['UNSUPPORTED', 'INSECURE', 'DENIED', 'BUSY', 'OPEN_FAIL', 'LOST', 'WS_URL', 'WS_FAIL', 'TIMEOUT', 'NO_LINK'];
 const SVGNS = 'http://www.w3.org/2000/svg';
-let devices = [], i2c = null, i2cBusy = false, scanBusy = false, logLines = [], logTimer = 0, liveAt = 0, stale = false, lastErr = null, i2cTimer = 0;
+let pnpAt = 0, devices = [], i2c = null, i2cBusy = false, scanBusy = false, logLines = [], logTimer = 0, liveAt = 0, stale = false, lastErr = null, i2cTimer = 0;
 
 const el = (tag, cls, text) => { const e = D.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 function icon(id) { const s = D.createElementNS(SVGNS, 'svg'), u = D.createElementNS(SVGNS, 'use'); s.setAttribute('class', 'ico'); u.setAttribute('href', '#' + id); s.appendChild(u); return s; }
@@ -69,7 +72,7 @@ function renderI2c() {
 }
 function renderLive(sm) {
   const live = $('hwLive'); if (!live) return;
-  const f = { T: [sm && sm.T, 1], Ta: [sm && sm.Ta, 1], I: [sm && sm.I, 0], U: [sm && sm.U, 1], acc: [sm && sm.acc, 2] };
+  const f = { T: [sm && sm.T, 1], Ta: [sm && sm.Ta, 1], I: [sm && sm.I, 0], U: [sm && sm.U, 1], acc: [sm && sm.acc, 2], v: [sm && sm.v, 1] };
   Object.keys(f).forEach(k => { const b = live.querySelector('[data-k="' + k + '"]'); if (b) b.textContent = typeof f[k][0] === 'number' ? f[k][0].toFixed(f[k][1]) : '—'; });
 }
 function renderLog() { logTimer = 0; const p = $('hwLog'); if (!p || !visible()) return; p.textContent = logLines.slice(-40).map(l => (l.dir === 'tx' ? '→ ' : '← ') + l.line).join('\n'); p.scrollTop = p.scrollHeight; }
@@ -83,7 +86,51 @@ function renderSource() {
   if (pill) { pill.className = 'pill ' + (src === 'hw' ? 'pill-ok' : src === 'sim' ? 'pill-acc' : 'pill-warn'); pill.textContent = T('hw.src.' + src); }
   if (note) note.textContent = T('hw.src.' + src + '.d', { src: inf.kind === 'ws' ? inf.url : inf.label });
 }
-function refresh() { renderStatus(); renderDevices(); renderI2c(); renderSource(); renderLive(null); renderLog(); }
+/* ---------- ЭТАП 5: Plug-and-Play ---------- */
+const SA = () => g.SensorAutoDetect, STO = () => g.Store;
+let probe = null;                                                                                         // идущее распознавание: {addr, step 0…4}
+const nodeName = id => (g.PINN && g.PINN.TOPO.nodes.some(n => n.id === id) ? T(g.PINN.TOPO.nodes.find(n => n.id === id).k) : id);
+function pnpCard(reg, rec, live, st) {
+  const card = el('div', 'pnp-card'), head = el('div', 'pnp-head'), step = st === 'probe' ? probe.step : 4;
+  card.dataset.addr = reg.addr; card.dataset.state = st;
+  head.appendChild(icon('i-chip')); head.appendChild(el('b', '', reg.addr + ' · ' + reg.model));
+  head.appendChild(el('span', 'pill ' + (st === 'probe' ? 'pill-acc' : live ? 'pill-ok' : 'pill-warn'), T(st === 'probe' ? 'sa.probe' : live ? 'sa.live' : 'sa.nolive')));
+  if (st === 'ok') { const b = el('button', 'btn btn-sm', T('sa.forget')); b.type = 'button'; b.dataset.forget = reg.addr; if (!SA().canForget()) { b.disabled = true; b.title = T('perm.denied', { perm: 'CAN_EDIT_PINN' }); } head.appendChild(b); }
+  card.appendChild(head);
+  const ol = el('ol', 'pnp-chain'), sa = SA();
+  [['sa.c.model', reg.model, reg.iface + ' · ' + reg.spec], ['sa.c.role', T('sa.role.' + reg.role), T('sa.m.' + reg.role)], ['sa.c.formula', T('sa.f.' + reg.formula), sa.formulaText(reg.formula)],
+    ['sa.c.node', reg.nodes.map(nodeName).join(' · '), reg.nodes.join(', ')]].forEach((c, i) => {
+    const li = el('li'); li.dataset.on = i < step ? '1' : '0'; li.appendChild(el('small', '', T(c[0]))); li.appendChild(el('b', '', c[1])); li.appendChild(el('span', '', c[2])); ol.appendChild(li);
+  });
+  card.appendChild(ol);
+  const meta = el('p', 'pnp-meta'), add = (k, v) => { const sp = el('span'); sp.appendChild(document.createTextNode(T(k) + ': ')); sp.appendChild(el('b', '', v)); meta.appendChild(sp); };
+  add('sa.m.prec', reg.prec); add('sa.m.range', reg.range); add('sa.m.units', reg.units); add('sa.m.field', reg.field);
+  if (rec) add('sa.m.src', T('sa.src.' + rec.src));
+  if (reg.role === 'vib') meta.appendChild(el('span', 'pnp-heur', T('sa.heur')));
+  card.appendChild(meta); return card;
+}
+function renderPnp() {
+  const sa = SA(), list = $('pnpList'), S = STO(); if (!sa || !list || !S) return;
+  const demo = DEMO(), authed = !!(S.session && S.session.user), pick = $('pnpPick');
+  if (demo) { const d1 = $('pnpDemo'), d2 = $('pnpDemoNote'); if (d1) d1.hidden = false; if (d2) d2.hidden = false; }
+  else ['pnpDemo', 'pnpDemoNote'].forEach(id => { const x = $(id); if (x) x.remove(); });                         // боевой режим: имитации горячего подключения нет в DOM вообще (не скрыта, а удалена)
+  if (pick && !pick.options.length) { sa.REGISTRY.forEach(r => { const o = el('option', '', '0x' + r.n.toString(16).toUpperCase().padStart(2, '0') + ' · ' + r.model); o.value = '0x' + r.n.toString(16).toUpperCase().padStart(2, '0'); pick.appendChild(o); }); pick.value = '0x76'; }
+  const go = $('pnpGo'); if (go) go.disabled = !authed || !!sa.busy();
+  list.textContent = '';
+  const live = {}; (g.PINN && g.PINN.bindings ? g.PINN.bindings() : []).forEach(b => { live[b.addr] = b.live; });
+  const recs = S.sensors.list();
+  recs.forEach(rec => { const reg = sa.byAddr(rec.addr); if (!reg || (probe && probe.addr === rec.addr)) return; list.appendChild(pnpCard(reg, rec, !!live[rec.addr], 'ok')); });
+  if (probe) { const reg = sa.byAddr(probe.addr); if (reg) list.appendChild(pnpCard(reg, null, false, 'probe')); }
+  $('pnpNone').hidden = recs.length > 0 || !!probe;
+  $('pnpNone').textContent = T(demo ? 'sa.none.demo' : 'sa.none');
+}
+async function pnpGo() {
+  const sa = SA(), pick = $('pnpPick'); if (!sa || !pick || sa.busy()) return;
+  const r = await sa.hotplug(pick.value);
+  if (!r.ok && r.reason !== 'BUSY' && g.AppShell && g.AppShell.toast) g.AppShell.toast('warn', T('sa.t.fail'), T('sa.t.fail.' + (r.reason === 'AUTH' ? 'auth' : r.reason === 'PROD' ? 'prod' : 'x')));
+  renderPnp();
+}
+function refresh() { renderStatus(); renderDevices(); renderI2c(); renderSource(); renderLive(null); renderLog(); renderPnp(); }
 
 /* ---------- действия ---------- */
 async function runI2c() {
@@ -136,7 +183,17 @@ g.addEventListener('abai:hw', e => {
   else if (d.type === 'i2c') { /* ответ приходит и в промис i2cScan; отдельный рендер не нужен */ }
   else if (d.type === 'devices') { devices = d.devices || []; renderDevices(); }
 });
-g.addEventListener('abai:source', renderSource);
+g.addEventListener('abai:source', () => { renderSource(); renderPnp(); });
+g.addEventListener('abai:sensors', renderPnp);
+g.addEventListener('abai:sensor-forget', renderPnp);
+g.addEventListener('abai:sensor-probe', e => {
+  const d = e.detail || {}; probe = d.step >= 5 ? null : { addr: d.addr, step: d.step }; renderPnp();
+});
+g.addEventListener('abai:sensor-detect', e => {
+  const d = e.detail || {}, rec = d.rec; probe = null; renderPnp();
+  if (rec && d.isNew && g.AppShell && g.AppShell.toast) g.AppShell.toast('ok', T('sa.t.new', { model: rec.model }), T('sa.t.new.d', { role: T('sa.role.' + rec.role) }));
+});
+g.addEventListener('abai:sim', () => { if (visible()) { const n = Date.now(); if (n - pnpAt > 1000) { pnpAt = n; renderPnp(); } } });
 g.addEventListener('abai:lang', () => { refresh(); });
 g.addEventListener('abai:auth', e => {
   const d = e.detail || {};
@@ -150,15 +207,18 @@ g.addEventListener('abai:auth', e => {
 });
 D.addEventListener('click', e => {
   const o = e.target.closest('[data-open="hardware"]'); if (o) { e.preventDefault(); open(); return; }
-  const b = e.target.closest('[data-dev]'); if (b && b.closest('#hwDevices')) connectDev(b.dataset.dev);
+  const b = e.target.closest('[data-dev]'); if (b && b.closest('#hwDevices')) { connectDev(b.dataset.dev); return; }
+  const fg = e.target.closest('[data-forget]');
+  if (fg && fg.closest('#pnpList')) { const r = SA().forget(fg.dataset.forget); if (!r.ok && r.reason === 'PERM' && g.AppShell && g.AppShell.toast) g.AppShell.toast('warn', T('perm.denied', { perm: 'CAN_EDIT_PINN' }), ''); renderPnp(); }
 });
 function bind() {
   if (!$('mHardware')) return;
   $('hwScan').addEventListener('click', doScan);
+  if ($('pnpGo')) $('pnpGo').addEventListener('click', pnpGo);
   $('hwOff').addEventListener('click', () => { SS.del('abai.s.hwlast'); i2c = null; HL().disconnect(false).then(refresh); });
   $('hwWsForm').addEventListener('submit', ev => { ev.preventDefault(); lastErr = null; i2c = null; HL().connect({ kind: 'ws', url: $('hwWsUrl').value }); });
   refresh();
 }
 if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', bind); else bind();
-g.HardwareUI = Object.freeze({ open, refresh, devices: () => devices.slice() });
+g.HardwareUI = Object.freeze({ open, refresh, devices: () => devices.slice(), renderPnp });
 })(window);

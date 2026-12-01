@@ -10,6 +10,13 @@
    • Витрина жюри (QR на экране стенда, код, универсальный PIN, кнопка «Тестовый вход») существует только при DEMO_MODE === true.
      В боевом режиме панель остаётся приёмной стороной: ввод 6-значного PIN из профиля сотрудника и сканирование его личного QR.
    • Все ответы «сервера» (UsersDB) содержат токен сессии; вход выполняет auth.js по событию.
+
+   ЭТАП 4 — панель по устройству:
+   • телефон (≤ 820 px или pointer:coarse): компактная нижняя стеклянная шторка — сразу 6 ячеек PIN и кнопка сканера, без вкладок;
+     ПК в DEMO_MODE: QR жюри, 6-значный код с таймером, «Тестовый вход в режим Жюри» и компактный переключатель «Ввести код вручную»;
+     боевой режим: всегда 6 ячеек личного PIN (витрины жюри в DOM нет).
+   • Камера: пустое чёрное окно не открывается. Нет безопасного контекста / getUserMedia / BarcodeDetector → подсказка сразу (штатная камера телефона или 6 цифр);
+     при наличии BarcodeDetector — «Выбрать фото QR из галереи» (ImageBitmap, затем HTMLImageElement).
    События (window): abai:session-ok {user, token, kind:'personal'|'jury', via:'code'|'scan'|'link'|'test'}, abai:jury-fail {via}. */
 (function (g) {
 'use strict';
@@ -17,6 +24,10 @@ const $ = id => document.getElementById(id), qa = (s, r) => Array.prototype.slic
 const DB = () => g.UsersDB, T = (k, p) => (g.I18N ? g.I18N.t(k, p) : k);
 const DEMO = !!(g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true);
 const emit = (name, detail) => g.dispatchEvent(new CustomEvent(name, { detail }));
+/* ЭТАП 4: «телефон» = узкий экран или сенсорный указатель. Там панель — компактная нижняя стеклянная шторка: сразу 6 ячеек PIN + кнопка сканера, без вкладок.
+   На ПК в DEMO_MODE — QR жюри, 6-значный код с таймером, «Тестовый вход в режим Жюри» и компактный переключатель «Ввести код вручную». В боевом режиме — всегда 6 ячеек личного PIN. */
+const MOBILE_Q = '(max-width:820px), (pointer:coarse)';
+const mobile = () => g.matchMedia(MOBILE_Q).matches;
 
 /* ---------- QR: лучший уровень коррекции из помещающихся (Q → M → M/12 → L/13); токен-ссылка ≈ 190–210 байт ---------- */
 function encodeBest(text) {
@@ -90,7 +101,7 @@ setInterval(() => { if (DEMO && qa('[data-qr]').some(visible)) { refresh(false);
 
 /* ---------- выдвижная панель ---------- */
 function setTab(t) {
-  if (!DEMO) t = 'phone';
+  if (!DEMO || mobile()) t = 'phone';                                                                // боевой режим и телефон: только ввод кода (витрины жюри нет / вкладок нет)
   S.tab = t; const dr = $('drawer'); if (!dr) return; dr.dataset.tab = t;
   qa('.tabs button', dr).forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   if (t === 'pc') { closeCam(); refresh(true); } else { const f = qa('#otp input').find(x => !x.value) || qa('#otp input')[0]; if (f && S.open && !g.matchMedia('(pointer:coarse)').matches) f.focus(); }
@@ -100,7 +111,7 @@ function toggle(force) {
   const open = force == null ? !S.open : !!force; if (open === S.open) return;
   S.open = open; auth.dataset.drawer = open ? 'open' : 'closed'; dr.setAttribute('aria-hidden', !open); if (btn) btn.setAttribute('aria-expanded', open);
   if ('inert' in dr) dr.inert = !open;
-  if (open) { clearCells(false); setTab(DEMO && !g.matchMedia('(max-width:820px)').matches ? 'pc' : 'phone'); msg('', ''); if (DEMO) { setTimeout(() => { refresh(true); tickTimer(); }, 30); setTimeout(() => refresh(true), 560); } }
+  if (open) { clearCells(false); setTab(DEMO && !mobile() ? 'pc' : 'phone'); msg('', ''); if (DEMO && !mobile()) { setTimeout(() => { refresh(true); tickTimer(); }, 30); setTimeout(() => refresh(true), 560); } }
   else { closeCam(); if (btn) btn.focus({ preventScroll: true }); }
 }
 
@@ -171,23 +182,31 @@ function initCells() {
   });
 }
 
-/* ---------- сканер камеры ---------- */
+/* ---------- сканер камеры ----------
+   ЭТАП 4: окно камеры (#cam) открывается ТОЛЬКО когда сканер реально может работать: безопасный контекст (HTTPS / localhost), getUserMedia и BarcodeDetector.
+   Иначе (HTTP по локальной сети, iOS Safari без BarcodeDetector и т. п.) пустое чёрное окно не показывается: сразу выводится подсказка в панели —
+   навести на QR штатную камеру телефона (ссылка откроется и выполнит вход сама) или ввести 6 цифр. Если BarcodeDetector есть, доступен выбор фото QR из галереи.
+   Отказ в доступе / сбой потока закрывает окно и тоже сообщает в панели: чёрного кадра нет ни в одном из случаев. */
+const hasDet = () => 'BarcodeDetector' in g && typeof g.BarcodeDetector === 'function';
+const camOk = () => g.isSecureContext !== false && !!(g.navigator && g.navigator.mediaDevices && typeof g.navigator.mediaDevices.getUserMedia === 'function');
+const makeDet = () => { try { return hasDet() ? new g.BarcodeDetector({ formats: ['qr_code'] }) : null; } catch (e) { return null; } };
 function camMsg(t, cls) { const m = $('camMsg'); if (m) { m.textContent = t; m.className = 'msg ' + (cls || ''); } }
 function closeCam() {
   const c = S.cam; S.cam = null; if (c) { c.stop = true; clearTimeout(c.timer); if (c.stream) c.stream.getTracks().forEach(t => t.stop()); }
   const ov = $('cam'); if (ov) ov.hidden = true; const v = $('camVideo'); if (v) v.srcObject = null;
 }
+function camFail(kind, text) { closeCam(); setTab('phone'); msg(kind, text); const f = cells().find(x => !x.value); if (f && !g.matchMedia('(pointer:coarse)').matches) f.focus(); }
 async function openCam() {
-  const ov = $('cam'); if (!ov) return; ov.hidden = false; camMsg(T('cam.req'), 'info');
+  if (!camOk()) return camFail('info', T('cam.insecure'));                                          // нет камеры в этом контексте: подсказка сразу, окно не открываем
+  if (!hasDet()) return camFail('info', T('cam.nodet'));                                           // распознавать QR нечем (внешних библиотек в проекте нет)
+  const ov = $('cam'); if (!ov) return; ov.hidden = false; camMsg(T('cam.req'), 'info'); msg('', '');
   const cam = S.cam = { stop: false, stream: null, timer: 0, det: null };
-  if (!g.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camMsg(T('cam.insecure'), 'err'); return; }
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
     if (cam.stop) { cam.stream.getTracks().forEach(t => t.stop()); return; }
     const v = $('camVideo'); v.srcObject = cam.stream; await v.play();
-  } catch (e) { camMsg(e && e.name === 'NotAllowedError' ? T('cam.denied') : T('cam.fail', { m: (e && e.message) || e }), 'err'); return; }
-  if (!('BarcodeDetector' in g)) { camMsg(T('cam.nodet'), 'err'); return; }
-  try { cam.det = new g.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { camMsg(T('cam.nodet2'), 'err'); return; }
+  } catch (e) { if (S.cam === cam) camFail('err', e && e.name === 'NotAllowedError' ? T('cam.denied') : T('cam.fail', { m: (e && e.message) || e })); return; }
+  cam.det = makeDet(); if (!cam.det) return camFail('info', T('cam.nodet2'));
   camMsg(T('cam.aim'), 'info');
   const loop = async () => {
     if (cam.stop || S.cam !== cam) return;
@@ -198,6 +217,23 @@ async function openCam() {
     cam.timer = setTimeout(loop, 180);
   };
   loop();
+}
+/* фото QR из галереи: BarcodeDetector сначала читает ImageBitmap, при отказе — HTMLImageElement (обе формы поддерживаются не везде) */
+const decodeSources = file => [
+  async () => { if (!g.createImageBitmap) throw new Error('NO_BITMAP'); const b = await g.createImageBitmap(file); return { src: b, done: () => { try { b.close(); } catch (e) { /* ok */ } } }; },
+  () => new Promise((ok, no) => { const u = g.URL.createObjectURL(file), im = new g.Image(); im.onload = () => ok({ src: im, done: () => g.URL.revokeObjectURL(u) }); im.onerror = () => { g.URL.revokeObjectURL(u); no(new Error('IMG')); }; im.src = u; })
+];
+async function pickPhoto(file) {
+  if (!file) return false; const det = makeDet(); if (!det) { msg('info', T('cam.nodet2')); return false; }
+  for (const make of decodeSources(file)) {
+    let h = null;
+    try {
+      h = await make(); const r = await det.detect(h.src);
+      for (let i = 0; i < r.length; i++) { if (parseLink(r[i].rawValue)) { h.done(); setTab('phone'); submit(r[i].rawValue, 'scan'); return true; } }
+      h.done(); break;                                                                              // изображение прочитано, но QR нашего формата в нём нет
+    } catch (e) { if (h) h.done(); /* этот способ не подошёл — пробуем следующий */ }
+  }
+  msg('err', T('qr.gal.none')); return false;
 }
 
 /* ---------- инициализация ---------- */
@@ -214,6 +250,11 @@ function init() {
   const tj = $('qrJury'); if (tj) tj.addEventListener('click', () => { const r = DB().jury.login(); if (r.ok) { msg('ok', T('auth.msg.test')); emit('abai:session-ok', { user: r.user, token: r.token, kind: 'jury', via: 'test' }); } });
   const cb = $('camBtn'); if (cb) cb.addEventListener('click', openCam);
   const cc = $('camClose'); if (cc) cc.addEventListener('click', closeCam);
+  const gb = $('galBtn'), gf = $('galFile');                                                         // «Выбрать фото QR из галереи» — только там, где есть BarcodeDetector
+  if (gb && gf) {
+    gb.hidden = !hasDet(); gb.addEventListener('click', () => { gf.value = ''; gf.click(); });
+    gf.addEventListener('change', () => { const f = gf.files && gf.files[0]; gf.value = ''; if (f) pickPhoto(f); });
+  }
   qa('[data-qr-url]').forEach(x => x.addEventListener('click', () => {
     const done = ok => { const o = x.textContent; x.textContent = T(ok ? 'qr.copied' : 'qr.copyfail'); setTimeout(() => { x.textContent = o; }, 1200); };
     try { navigator.clipboard.writeText(S.url).then(() => done(true), () => done(false)); } catch (e) { done(false); }
@@ -222,7 +263,7 @@ function init() {
   document.addEventListener('click', e => {                                                         // клик по фону закрывает панель
     if (S.open && e.target.closest && !e.target.closest('.card, .drawer, #cam, .modal, .auth-top') && e.target.closest('#auth')) toggle(false);
   });
-  g.matchMedia('(max-width:820px)').addEventListener('change', e => { if (S.open) setTab(DEMO && !e.matches ? 'pc' : 'phone'); });
+  { const mq = g.matchMedia(MOBILE_Q), on = () => { if (S.open) setTab(DEMO && !mobile() ? 'pc' : 'phone'); }; if (mq.addEventListener) mq.addEventListener('change', on); else if (mq.addListener) mq.addListener(on); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) closeCam(); });
   if (DEMO) { refresh(true); tickTimer(); }
 }
@@ -240,7 +281,8 @@ function consumeUrlAuth() {
   } catch (e) { return null; }
 }
 
-g.QRJury = { init, toggle, setTab, refresh, encodeBest, drawQR, codeFrom, parseLink, submit, consumeUrlAuth, closeCam,
-  isOpen: () => S.open, state: () => ({ code: S.code, url: S.url, version: S.qr && S.qr.version, ecc: S.qr && S.qr.ecc }) };
+g.QRJury = { init, toggle, setTab, refresh, encodeBest, drawQR, codeFrom, parseLink, submit, consumeUrlAuth, closeCam, pickPhoto,
+  scanner: () => ({ secure: g.isSecureContext !== false, camera: camOk(), detector: hasDet(), mobile: mobile() }),
+  isOpen: () => S.open, state: () => ({ code: S.code, url: S.url, version: S.qr && S.qr.version, ecc: S.qr && S.qr.ecc, tab: S.tab }) };
 document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', init) : init();
 })(window);

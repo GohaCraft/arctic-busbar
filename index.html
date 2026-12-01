@@ -8,12 +8,28 @@
 <title>ARCTIC BUSBAR AI v2.4.0-prod</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B2B4A'/%3E%3Cpath d='M18 4L8 18h7l-2 10 11-15h-7z' fill='%2338BDF8'/%3E%3C/svg%3E">
 <script>
-/* До первой отрисовки: тема / фон / «Полярная ночь» из настроек и признак «сессия во вкладке есть» (F5) — экран входа не мигает.
-   Здесь нет ни токенов, ни прав: только булевы признаки. Источник правды по сессии — Store.session (scripts/core/store.js). */
+/* До первой отрисовки: тема / фон / «Полярная ночь» и признак «сессия во вкладке есть» (F5) — экран входа не мигает.
+   ЭТАП 4: у каждой учётной записи свои настройки (localStorage abai.settings.<id>), у экрана входа — гостевые (abai.settings.guest).
+   Чьи настройки брать, показывает токен в sessionStorage: читается только поле sub БЕЗ проверки подписи (это лишь выбор профиля темы; настоящую проверку
+   токена делает Store.session.restore). Нет токена → профиль гостя; прежний общий ключ abai.settings — только для первой загрузки после обновления.
+   Здесь нет ни токенов, ни прав: только значения темы и булевы признаки. Источник правды по сессии — Store.session (scripts/core/store.js). */
 (function () {
-  var d = document.documentElement;
-  try { var s = JSON.parse(window.localStorage.getItem('abai.settings') || '{}'); if (s.theme) d.setAttribute('data-theme', s.theme); if (s.bg) d.setAttribute('data-bg', s.bg); d.setAttribute('data-polar', s.polar ? '1' : '0'); } catch (e) { /* настройки недоступны */ }
-  try { if (window.sessionStorage.getItem('abai.s.tok')) d.classList.add('restoring'); } catch (e) { /* sessionStorage недоступен */ }
+  var d = document.documentElement, uid = 'guest';
+  try {
+    var t = window.sessionStorage.getItem('abai.s.tok');
+    if (t) {
+      d.classList.add('restoring');
+      var sub = String(JSON.parse(window.atob(String(t).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub);
+      if (/^[0-9A-Za-z_-]{1,24}$/.test(sub) && sub !== 'guest') uid = sub;
+    }
+  } catch (e) { /* sessionStorage недоступен или токен не разобран — профиль гостя */ }
+  try {
+    var ls = window.localStorage, raw = ls.getItem('abai.settings.' + uid) || ls.getItem('abai.settings.guest') || ls.getItem('abai.settings');
+    var s = JSON.parse(raw || '{}') || {};
+    if (/^(dark|amber|light)$/.test(s.theme)) d.setAttribute('data-theme', s.theme);
+    if (/^(waves|aurora|contour|mesh|plain)$/.test(s.bg)) d.setAttribute('data-bg', s.bg);
+    d.setAttribute('data-polar', s.polar ? '1' : '0');
+  } catch (e) { /* настройки недоступны */ }
 })();
 </script>
 <!-- Отдел 1: экран входа (#auth) -->
@@ -82,14 +98,8 @@
 <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4"/></symbol>
 <symbol id="i-edit" viewBox="0 0 16 16"><path d="M2 14l.7-3L11 2.7a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5 13.3z"/></symbol>
 <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 2 1.8 5.4 8 8.8l6.2-3.4zM1.8 8.6 8 12l6.2-3.4"/></symbol>
+<symbol id="i-image" viewBox="0 0 16 16"><path d="M3 2.5h10A1.5 1.5 0 0 1 14.5 4v8a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12V4A1.5 1.5 0 0 1 3 2.5zM1.7 11.2l3.5-3.6 3 3 2.3-2.4 3.8 3.9M10.8 5.9h.01"/></symbol>
 </defs></svg>
-
-<template id="tplStates">
-<div data-s="loading"><i class="spin"></i><span data-i18n="st.loading">Загрузка / синхронизация…</span></div>
-<div data-s="empty"><b>∅</b><span data-i18n="st.empty">Нет записей, подходящих под фильтр</span></div>
-<div data-s="offline"><b>!</b><span data-i18n="st.offline">Нет данных с оборудования. Подключите ESP32 или шлюз FastAPI.</span><button type="button" class="btn btn-sm" data-open="hardware"><svg class="ico"><use href="#i-chip"/></svg><span data-i18n="hw.connect">Подключить оборудование</span></button></div>
-<div data-s="error"><b>×</b><span data-i18n="st.error">Критическое исключение</span><button class="btn btn-sm" data-act="crash" data-i18n="st.report">Отчёт для Claude</button></div>
-</template>
 
 <!-- ============ AUTH (отдел 1: styles/auth + scripts/auth) ============ -->
 <div id="auth" class="scene" data-drawer="closed">
@@ -125,7 +135,7 @@
 </form>
 
 <footer class="foot">
-<button type="button" class="qrbtn" id="qrBtn" aria-expanded="false" aria-controls="drawer" title="Вход по QR-коду" data-i18n-title="auth.qr.t"><svg class="ico"><use href="#i-qr"/></svg><span data-i18n="auth.qr">Вход по QR</span></button>
+<button type="button" class="qrbtn" id="qrBtn" aria-expanded="false" aria-controls="drawer" aria-label="Вход по QR-коду" title="Вход по QR-коду" data-i18n-aria="auth.qr.t" data-i18n-title="auth.qr.t"><svg class="ico"><use href="#i-qr"/></svg></button>
 <button type="button" class="lnk" id="rcvLink" data-i18n="rcv.link">Забыли пароль?</button>
 </footer>
 
@@ -138,8 +148,8 @@
 <header class="mhead"><h2 data-i18n="qr.head">Вход по QR-коду</h2><button type="button" class="x" id="drawerClose" aria-label="Закрыть панель" data-i18n-aria="qr.close"><svg class="ico"><use href="#i-x"/></svg></button></header>
 <div class="dbody">
 <div class="tabs" role="tablist"><i class="tab-ind"></i>
-<button type="button" role="tab" class="on" data-tab="pc" aria-selected="true" data-i18n="qr.pc">На ПК (QR)</button>
-<button type="button" role="tab" data-tab="phone" aria-selected="false" data-i18n="qr.phone">С телефона (ввод кода)</button>
+<button type="button" role="tab" class="on" data-tab="pc" aria-selected="true" data-i18n="qr.tab.qr">QR-код</button>
+<button type="button" role="tab" data-tab="phone" aria-selected="false" data-i18n="qr.manual">Ввести код вручную</button>
 </div>
 <div class="tp tp-pc" role="tabpanel">
 <div class="qrbox"><canvas id="qrCanvas" data-qr data-size="244" width="244" height="244" role="img" aria-label="QR-код для входа жюри" data-i18n-aria="qr.img"></canvas></div>
@@ -155,8 +165,10 @@
 <input inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" aria-label="Цифра 1" data-i18n-aria="qr.digit" data-i18n-p='{"n":1}'><input inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Цифра 2" data-i18n-aria="qr.digit" data-i18n-p='{"n":2}'><input inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Цифра 3" data-i18n-aria="qr.digit" data-i18n-p='{"n":3}'><input inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Цифра 4" data-i18n-aria="qr.digit" data-i18n-p='{"n":4}'><input inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Цифра 5" data-i18n-aria="qr.digit" data-i18n-p='{"n":5}'><input inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Цифра 6" data-i18n-aria="qr.digit" data-i18n-p='{"n":6}'>
 </div>
 <button type="button" class="go alt" id="camBtn"><svg class="ico"><use href="#i-cam"/></svg><span data-i18n="qr.cam">Навести камеру на QR-код</span></button>
+<button type="button" class="go alt" id="galBtn" hidden><svg class="ico"><use href="#i-image"/></svg><span data-i18n="qr.gal">Выбрать фото QR из галереи</span></button>
+<input type="file" id="galFile" accept="image/*" hidden tabindex="-1" aria-hidden="true">
 </div>
-<div class="msg" id="qrMsg" role="status" hidden></div>
+<div class="msg" id="qrMsg" role="status" aria-live="polite" hidden></div>
 </div>
 </aside>
 
@@ -170,6 +182,7 @@
 <label for="rcvUser"><span data-i18n="rcv.field">Введите ваш логин предприятия, табельный код или ФИО</span>
 <div class="fld"><svg class="ico"><use href="#i-user"/></svg><input id="rcvUser" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="eng.rza · 1073819 · Левицкий А.Р."></div></label>
 <div class="msg" id="rcvMsg" role="alert" hidden></div>
+<div class="msg" id="rcvStat" role="status" aria-live="polite" hidden></div>
 <div class="lim" id="rcvLimit" hidden><svg class="ico"><use href="#i-clock"/></svg><div><span data-i18n="rcv.limit">Повторный запрос возможен через</span><b class="mono" id="rcvTimer">00:00:00</b><i class="timer"><i id="rcvBar"></i></i></div></div>
 <div class="sent" id="rcvSent" hidden>
 <div class="ok-h"><svg class="ico"><use href="#i-check"/></svg><span id="rcvReq">Заявка зарегистрирована</span></div>
@@ -200,6 +213,7 @@
 <button type="button" class="rb-btn" data-view="graph" aria-label="Граф топологии" data-i18n-aria="nav.graph"><svg class="ico"><use href="#i-graph"/></svg><span class="rb-tip float"><span data-i18n="nav.graph">Граф топологии</span><em id="cGraph">12</em><kbd class="key">2</kbd></span></button>
 <button type="button" class="rb-btn" data-view="audit" aria-label="Журнал аудита" data-i18n-aria="nav.audit"><svg class="ico"><use href="#i-audit"/></svg><span class="rb-tip float"><span data-i18n="nav.audit">Журнал аудита</span><em id="cAudit">0</em><kbd class="key">3</kbd></span></button>
 <button type="button" class="rb-btn" data-view="plugins" aria-label="Плагины" data-i18n-aria="nav.plugins"><svg class="ico"><use href="#i-plug"/></svg><span class="rb-tip float"><span data-i18n="nav.plugins">Плагины</span><em id="cPlug">9</em><kbd class="key">4</kbd></span></button>
+<button type="button" class="rb-btn" data-view="pinn" aria-label="Обучение PINN и краш-тесты" data-i18n-aria="nav.pinn"><svg class="ico"><use href="#i-chip"/></svg><span class="rb-tip float"><span data-i18n="nav.pinn">Обучение PINN и краш-тесты</span><em id="cPinn">0/6</em><kbd class="key">5</kbd></span></button>
 </div>
 <div class="rb-group rb-bottom">
 <button type="button" class="rb-btn" id="btnSettings" data-open="settings" aria-haspopup="dialog" aria-label="Настройки" data-i18n-aria="nav.settings"><svg class="ico"><use href="#i-gear"/></svg><span class="rb-tip float"><span data-i18n="nav.settings">Настройки</span><kbd class="key">,</kbd></span></button>
@@ -224,7 +238,7 @@
 <div class="tb-clock"><b id="tClock">00:00:00</b><span id="tzLabel">UTC+7</span></div>
 </div>
 <button type="button" class="btn btn-sm mob-only" id="btnDemoM" aria-haspopup="menu" aria-controls="demoMenu"><svg class="ico"><use href="#i-flask"/></svg><span class="tag-demo">Demo</span></button>
-<button type="button" class="rb-btn rb-ava m-ava mob-only" id="btnProfileM" data-open="profile" aria-haspopup="dialog" aria-label="Профиль" data-i18n-aria="nav.profile"><span id="mAva">—</span><i class="presence"></i></button>
+<button type="button" class="rb-btn rb-ava m-ava mob-only" id="btnProfileM" data-open="profile" aria-haspopup="dialog" aria-label="Профиль" data-i18n-aria="nav.profile"><span id="mAva">—</span><i class="presence"></i><em class="badge-n" id="cPwdM" hidden>0</em></button>
 </header>
 
 <!-- Меню испытаний стенда (только DEMO_MODE: в боевой сборке app-shell.js удаляет кнопки и это меню из DOM) -->
@@ -284,11 +298,18 @@
 
 <section class="view" id="view-audit" data-state="ok">
 <div class="vwrap">
+<div class="au-sec" id="auditSections" role="tablist" aria-label="Подразделы журнала аудита" data-i18n-aria="a.sec.aria">
+<button type="button" class="au-tab on" role="tab" aria-selected="true" aria-controls="auditTable" data-sec="all"><svg class="ico"><use href="#i-audit"/></svg><span class="au-tl" data-i18n="a.sec.all">Все события</span><em class="au-n" data-n="all" aria-live="off">0</em></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="users" title="Вход и выход, сброс пароля, права доступа, события безопасности" data-i18n-title="a.sec.users.d"><svg class="ico"><use href="#i-user"/></svg><span class="au-tl" data-i18n="a.sec.users">Пользователи и доступ</span><em class="au-n" data-n="users" aria-live="off">0</em></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="sensors" title="Распознавание датчиков, уставки, подключение и потеря связи с оборудованием" data-i18n-title="a.sec.sensors.d"><svg class="ico"><use href="#i-thermo"/></svg><span class="au-tl" data-i18n="a.sec.sensors">Датчики</span><em class="au-n" data-n="sensors" aria-live="off">0</em></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="pinn" title="Обучение PINN, краш-тесты, физика ядра: фильтрация метелей, тепловые тревоги" data-i18n-title="a.sec.pinn.d"><svg class="ico"><use href="#i-flask"/></svg><span class="au-tl" data-i18n="a.sec.pinn">PINN и испытания</span><em class="au-n" data-n="pinn" aria-live="off">0</em></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="system" title="Коммутация и АВР, плагины, конфигурация, откаты" data-i18n-title="a.sec.system.d"><svg class="ico"><use href="#i-gear"/></svg><span class="au-tl" data-i18n="a.sec.system">Система</span><em class="au-n" data-n="system" aria-live="off">0</em></button>
+</div>
 <div class="au-bar">
 <div class="seg" id="auditPeriod" role="group" aria-label="Период" data-i18n-aria="a.period"><button type="button" class="on" data-p="24h" data-i18n="a.24h">24 часа</button><button type="button" data-p="30d" data-i18n="a.30d">30 дней</button><button type="button" data-p="all" data-i18n="a.all">За всё время</button><button type="button" data-p="custom" data-i18n="a.custom">Свой период</button></div>
 <div class="au-range" id="auditRange"><input class="inp" id="auditFrom" type="datetime-local" aria-label="С" data-i18n-aria="a.from"><span>–</span><input class="inp" id="auditTo" type="datetime-local" aria-label="По" data-i18n-aria="a.to"></div>
 <select class="inp" id="auditUser" aria-label="Сотрудник" data-i18n-aria="a.user"><option value="" data-i18n="a.allUsers">Все сотрудники</option></select>
-<select class="inp" id="auditType" aria-label="Тип события" data-i18n-aria="a.type"><option value="" data-i18n="a.allTypes">Все события</option><option value="AUTH" data-i18n="cat.AUTH">Вход / выход</option><option value="PWD_RESET" data-i18n="cat.PWD_RESET">Сброс пароля</option><option value="RELAY" data-i18n="cat.RELAY">Коммутация / АВР</option><option value="THRESHOLD" data-i18n="cat.THRESHOLD">Уставки</option><option value="RBAC" data-i18n="cat.RBAC">Права доступа</option><option value="PLUGIN" data-i18n="cat.PLUGIN">Плагины</option><option value="PINN" data-i18n="cat.PINN">Физика PINN</option><option value="CONFIG" data-i18n="cat.CONFIG">Конфигурация</option><option value="ROLLBACK" data-i18n="cat.ROLLBACK">Откат</option></select>
+<select class="inp" id="auditType" aria-label="Тип события" data-i18n-aria="a.type"><option value="" data-i18n="a.allTypes">Все события</option><option value="AUTH" data-i18n="cat.AUTH">Вход / выход</option><option value="PWD_RESET" data-i18n="cat.PWD_RESET">Сброс пароля</option><option value="RELAY" data-i18n="cat.RELAY">Коммутация / АВР</option><option value="THRESHOLD" data-i18n="cat.THRESHOLD">Уставки</option><option value="RBAC" data-i18n="cat.RBAC">Права доступа</option><option value="PLUGIN" data-i18n="cat.PLUGIN">Плагины</option><option value="PINN" data-i18n="cat.PINN">Физика PINN</option><option value="CONFIG" data-i18n="cat.CONFIG">Конфигурация</option><option value="ROLLBACK" data-i18n="cat.ROLLBACK">Откат</option><option value="SECURITY" data-i18n="cat.SECURITY">Безопасность</option><option value="SENSOR" data-i18n="cat.SENSOR">Датчики и железо</option><option value="PINN_TRAIN" data-i18n="cat.PINN_TRAIN">Обучение PINN</option><option value="CRASH_TEST" data-i18n="cat.CRASH_TEST">Краш-тесты</option></select>
 <span class="sp"></span>
 <button type="button" class="btn" id="auditCsv"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="a.csv">Экспорт .CSV</span></button>
 </div>
@@ -308,6 +329,125 @@
 </div>
 </section>
 
+<section class="view" id="view-pinn" data-state="ok">
+<div class="vwrap pn-stack">
+
+<!-- ЭТАП 5: обучение PINN на архиве (логика — pinn-trainer.js, интерфейс — trainer-ui.js) -->
+<section class="surf pn-card" id="pnTrain" aria-labelledby="pnTrainT">
+<header class="pn-head">
+<div class="pn-ht"><h2 id="pnTrainT" data-i18n="pn.train.h">Обучение PINN на архиве наблюдений</h2><p class="pn-lead" data-i18n="pn.train.lead">Загрузите архив подстанции: PINN шаг за шагом уточнит тепловое сопротивление стыка, ветровое охлаждение и допуск невязки Кирхгофа, а новые коэффициенты сразу заработают во всех открытых вкладках.</p></div>
+<span class="pill" id="pnCalPill" data-s="def"><i></i><span id="pnCalPillT" data-i18n="pn.cal.pill.def">Заводские</span></span>
+</header>
+<div class="pn-cal" id="pnCal" role="group" aria-label="Действующие коэффициенты ядра PINN" data-i18n-aria="pn.cal.aria">
+<div class="pn-tile" data-k="Rth" title="Сколько градусов нагрева даёт каждый ватт потерь в стыке при штиле" data-i18n-title="pn.k.rth.d"><small data-i18n="pn.k.rth">Тепловое сопротивление R_тепл</small><b><span id="pnVRth">—</span><u data-i18n="u.kw">К/Вт</u></b><em id="pnFRth"></em></div>
+<div class="pn-tile" data-k="h1" title="Насколько растёт теплоотдача на каждый метр в секунду ветра" data-i18n-title="pn.k.h1.d"><small data-i18n="pn.k.h1">Ветровое охлаждение h₁</small><b><span id="pnVH1">—</span><u data-i18n="u.h1">Вт/(м²·К)/(м/с)</u></b><em id="pnFH1"></em></div>
+<div class="pn-tile" data-k="kirTol" title="Какое расхождение измеренной и расчётной температуры ещё считается нормой; больше — подозрение на помеху" data-i18n-title="pn.k.tol.d"><small data-i18n="pn.k.tol">Допуск невязки Кирхгофа</small><b><span id="pnVTol">—</span><u data-i18n="u.k">К</u></b><em id="pnFTol"></em></div>
+</div>
+<p class="pn-line" id="pnCalLine"></p>
+
+<div class="pn-src" role="group" aria-label="Источник архива" data-i18n-aria="pn.src.aria">
+<button type="button" class="btn btn-pri" id="pnRef"><svg class="ico"><use href="#i-db"/></svg><span data-i18n="pn.ref">Загрузить эталонный 5-летний архив подстанции НТЭК (2021–2026)</span><span class="tag-demo">Demo</span></button>
+<button type="button" class="btn" id="pnFileBtn"><svg class="ico"><use href="#i-upload"/></svg><span data-i18n="pn.file">Загрузить свой архив (.csv / .json)</span></button>
+<button type="button" class="btn btn-ghost btn-sm" id="pnRefCsv"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="pn.refcsv">Скачать эталонный архив (.csv)</span></button>
+<input type="file" id="pnFile" accept=".csv,.json,.txt,text/csv,application/json" hidden tabindex="-1">
+</div>
+<p class="pn-note" data-i18n="pn.fmt">Формат файла: колонки T, Ta, I и R (мкОм) обязательны; v (ветер, м/с), time и label (0 норма · 1 метель · 2 релаксация болтов · 3 слепая оптика) — по желанию. Разделитель «,» «;» или Tab. Без меток точность не считается.</p>
+
+<div class="pn-arch" id="pnArch" data-s="empty">
+<p class="pn-empty" id="pnEmptyDemo" data-i18n="pn.a.empty">Архив не загружен. Загрузите эталонный архив подстанции НТЭК или свой файл — тогда станет доступно обучение.</p>
+<p class="pn-empty" id="pnEmptyProd" data-i18n="pn.a.empty.prod" hidden>Архив не загружен. Загрузите архив наблюдений подстанции (.csv или .json) — тогда станет доступно обучение.</p>
+<div class="pn-loaded" id="pnLoaded" hidden>
+<div class="pn-an"><b id="pnAName"></b><span class="pill pill-warn" id="pnASyn" data-i18n="pn.a.syn" hidden>синтетический</span></div>
+<div class="pn-tiles">
+<span><small data-i18n="pn.a.rows">Записей</small><b id="pnARows">—</b></span>
+<span class="pn-t-per"><small data-i18n="pn.a.period">Период</small><b id="pnAPer">—</b><em id="pnAPerD"></em></span>
+<span><small data-i18n="pn.a.ta">Температура воздуха</small><b id="pnATa">—</b></span>
+<span><small data-i18n="pn.a.storms">Чёрные метели</small><b id="pnAStorm">—</b></span>
+<span><small data-i18n="pn.a.relax">Релаксации болтов</small><b id="pnARelax">—</b></span>
+<span><small data-i18n="pn.a.clog">Снег на оптике</small><b id="pnAClog">—</b></span>
+</div>
+<ul class="pn-warns" id="pnAWarn"></ul>
+</div>
+</div>
+
+<div class="pn-run">
+<button type="button" class="btn btn-pri" id="pnGo" disabled><svg class="ico"><use href="#i-pulse"/></svg><span id="pnGoT">Запустить обучение</span></button>
+<button type="button" class="btn" id="pnReset"><svg class="ico"><use href="#i-reset"/></svg><span data-i18n="pn.reset">Вернуть заводские коэффициенты</span></button>
+</div>
+<p class="pn-lock" id="pnLock" hidden><svg class="ico"><use href="#i-lock"/></svg><span data-i18n="pn.lock">Запуск обучения и сброс коэффициентов — по праву CAN_EDIT_PINN (его выдаёт главный инженер РЗА). Краш-тесты доступны любому сотруднику.</span></p>
+
+<div class="pn-prog" id="pnProg" hidden>
+<div class="pn-ph"><b id="pnStage"></b><span id="pnPct">0 %</span></div>
+<div class="pn-bar" id="pnBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="pnStage"><i id="pnBarFill"></i></div>
+<div class="pn-stats">
+<span><small data-i18n="pn.p.rows">Проанализировано записей</small><b id="pnSRows">0</b></span>
+<span><small data-i18n="pn.p.accid">Разобрано аварий</small><b id="pnSAcc">0</b><em id="pnSAccD"></em></span>
+<span><small data-i18n="pn.p.acc">Точность сейчас</small><b id="pnSNow">—</b></span>
+<span><small data-i18n="pn.p.ctrl">Точность на контроле</small><b id="pnSCtrl">—</b></span>
+</div>
+<ol class="pn-steps" id="pnSteps">
+<li data-step="scan" data-st="wait"><i></i><span data-i18n="pn.st.scan">Чтение и проверка записей</span><em></em></li>
+<li data-step="base" data-st="wait"><i></i><span data-i18n="pn.st.base">Базовая точность на действующих коэффициентах</span><em></em></li>
+<li data-step="rth" data-st="wait"><i></i><span data-i18n="pn.st.rth">Калибровка R_тепл по штилевым записям</span><em></em></li>
+<li data-step="wind" data-st="wait"><i></i><span data-i18n="pn.st.wind">Калибровка ветрового охлаждения h(v)</span><em></em></li>
+<li data-step="joint" data-st="wait"><i></i><span data-i18n="pn.st.joint">Совместное уточнение R_тепл и h₁</span><em></em></li>
+<li data-step="kir" data-st="wait"><i></i><span data-i18n="pn.st.kir">Подбор допуска невязки Кирхгофа</span><em></em></li>
+<li data-step="check" data-st="wait"><i></i><span data-i18n="pn.st.check">Контроль на отложенной выборке</span><em></em></li>
+</ol>
+</div>
+
+<div class="pn-res" id="pnRes" hidden>
+<h3 data-i18n="pn.r.title">Результат обучения</h3>
+<div class="pn-acc">
+<div class="pn-accb"><small data-i18n="pn.r.all">Весь архив</small><div class="pn-ba"><s id="pnAccB0">—</s><i aria-hidden="true">→</i><b id="pnAccA0">—</b></div></div>
+<div class="pn-accb"><small data-i18n="pn.r.ctrl">Контрольная выборка</small><div class="pn-ba"><s id="pnAccB1">—</s><i aria-hidden="true">→</i><b id="pnAccA1">—</b></div><em id="pnCtrlD"></em></div>
+</div>
+<div class="pn-tw"><table class="pn-coef" id="pnCoef">
+<thead><tr><th data-i18n="pn.r.coef">Коэффициенты</th><th class="num" data-i18n="pn.r.before">До обучения</th><th class="num" data-i18n="pn.r.after">После обучения</th><th class="num" id="pnThTruth" data-i18n="pn.r.col.truth">Истина генератора</th></tr></thead>
+<tbody>
+<tr data-k="Rth"><th scope="row"><span data-i18n="pn.k.rth">Тепловое сопротивление R_тепл</span> <u data-i18n="u.kw">К/Вт</u></th><td class="num" data-c="b">—</td><td class="num" data-c="a">—</td><td class="num" data-c="t">—</td></tr>
+<tr data-k="h1"><th scope="row"><span data-i18n="pn.k.h1">Ветровое охлаждение h₁</span> <u data-i18n="u.h1">Вт/(м²·К)/(м/с)</u></th><td class="num" data-c="b">—</td><td class="num" data-c="a">—</td><td class="num" data-c="t">—</td></tr>
+<tr data-k="kirTol"><th scope="row"><span data-i18n="pn.k.tol">Допуск невязки Кирхгофа</span> <u data-i18n="u.k">К</u></th><td class="num" data-c="b">—</td><td class="num" data-c="a">—</td><td class="num" data-c="t">—</td></tr>
+</tbody></table></div>
+<div class="pn-conf" id="pnConfBox"><h4 data-i18n="pn.r.conf">Матрица ошибок на контрольной выборке: строки — метка архива, столбцы — решение модели</h4>
+<div class="pn-tw"><table id="pnConf">
+<thead><tr><th></th><th class="num" data-i18n="pn.cls.0">Норма</th><th class="num" data-i18n="pn.cls.1">Ложная тревога (метель)</th><th class="num" data-i18n="pn.cls.2">Релаксация болтов</th><th class="num" data-i18n="pn.cls.3">Слепая оптика</th></tr></thead>
+<tbody>
+<tr data-t="0"><th scope="row" data-i18n="pn.cls.0">Норма</th><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr data-t="1"><th scope="row" data-i18n="pn.cls.1">Ложная тревога (метель)</th><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr data-t="2"><th scope="row" data-i18n="pn.cls.2">Релаксация болтов</th><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+<tr data-t="3"><th scope="row" data-i18n="pn.cls.3">Слепая оптика</th><td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td></tr>
+</tbody></table></div></div>
+<p class="pn-note" id="pnResSyn" data-i18n="pn.r.syn" hidden>Архив синтетический: метки в нём построены по той же физике, что и модель, поэтому точность здесь завышена. На реальных данных подстанции она будет ниже.</p>
+<p class="pn-note" id="pnResNoLab" data-i18n="pn.a.nolab" hidden>В файле нет меток аварий: коэффициенты будут уточнены, а точность не считается.</p>
+<p class="pn-note" data-i18n="pn.r.saved">Коэффициенты записаны в ядро PINN и уже действуют во всех открытых вкладках. Откатить их можно в журнале аудита.</p>
+<p class="pn-note" id="pnResTime"></p>
+</div>
+</section>
+
+<!-- ЭТАП 5: краш-тесты (песочница; результаты каждого прогона — в журнал аудита, категория CRASH_TEST) -->
+<section class="surf pn-card" id="pnCrash" aria-labelledby="pnCrashT">
+<header class="pn-head">
+<div class="pn-ht"><h2 id="pnCrashT" data-i18n="pt.h">Краш-тесты: шесть аварийных испытаний</h2><p class="pn-lead" data-i18n="pt.lead">Каждое испытание идёт в песочнице: живой стенд, плагины и состояние подстанции не затрагиваются. «Истинная» установка отличается от модели PINN на 2–3 %, поэтому проверяется устойчивость, а не повтор модели. В испытаниях участвуют ваши настройки: плагины PINN-KIRCHHOFF-GUARD, LWIR-BLIZZARD-FILTER, LTO-DGU-STARTER и уставка U_min — выключите плагин, и соответствующее испытание это покажет. Каждый прогон записывается в журнал аудита.</p></div>
+<button type="button" class="btn btn-pri" id="ptAll"><svg class="ico"><use href="#i-flask"/></svg><span id="ptAllT">Запустить все 6 испытаний</span></button>
+</header>
+<p class="pt-sum" id="ptSum" data-s="none" role="status"></p>
+<div class="pt-twrap"><table class="pt-table" id="ptTable">
+<thead><tr><th data-i18n="pt.c.test">Испытание</th><th class="num" title="Наибольшее температурное возмущение испытания" data-i18n="pt.c.dt" data-i18n-title="pt.c.dt.d">ΔT, К</th><th class="num" title="Время от начала события до решения системы" data-i18n="pt.c.react" data-i18n-title="pt.c.react.d">Реакция</th><th class="num" data-i18n="pt.c.acc">Точность, %</th><th data-i18n="pt.c.res">Результат</th><th></th></tr></thead>
+<tbody id="ptBody">
+<tr data-id="t1"><td data-c="name"><div class="pt-name"><b data-i18n="pt.t1">№1 · Чёрная метель</b><span data-i18n="pt.t1.s">−55 °C, ветер 35 м/с, всплески показаний ИК на +30…+55 К при неизменном токе</span><em data-i18n="pt.t1.c">все всплески гасит Kirchhoff Guard: ложной тревоги ΔT > 25 К нет, ошибка выхода ≤ 2 К</em><small class="pt-det" data-c="det"></small></div></td><td class="num" data-c="dt">—</td><td class="num" data-c="react">—</td><td class="num" data-c="acc">—</td><td data-c="res"><span class="pill pt-res" data-s="none">не запускалось</span></td><td class="pt-act" data-c="act"><button type="button" class="btn btn-sm" data-run="t1"><svg class="ico"><use href="#i-flask"/></svg><span>Запустить</span></button></td></tr>
+<tr data-id="t2"><td data-c="name"><div class="pt-name"><b data-i18n="pt.t2">№2 · Лавинная релаксация болтов</b><span data-i18n="pt.t2.s">R_пер растёт с 15 до 350 мкОм за 12 суток, ИК измеряет раз в час</span><em data-i18n="pt.t2.c">предупреждение за 5–7 суток до отказа, ошибка прогноза остаточного ресурса (RUL) не больше 5 %</em><small class="pt-det" data-c="det"></small></div></td><td class="num" data-c="dt">—</td><td class="num" data-c="react">—</td><td class="num" data-c="acc">—</td><td data-c="res"><span class="pill pt-res" data-s="none">не запускалось</span></td><td class="pt-act" data-c="act"><button type="button" class="btn btn-sm" data-run="t2"><svg class="ico"><use href="#i-flask"/></svg><span>Запустить</span></button></td></tr>
+<tr data-id="t3"><td data-c="name"><div class="pt-name"><b data-i18n="pt.t3">№3 · Слепая оптика LWIR</b><span data-i18n="pt.t3.s">ИК-датчик смотрит на воздух, а не на стык: полная слепота оптики</span><em data-i18n="pt.t3.c">виртуальный датчик (фильтр Калмана по току) подхватывает без скачка, возврат к ИК тоже без скачка</em><small class="pt-det" data-c="det"></small></div></td><td class="num" data-c="dt">—</td><td class="num" data-c="react">—</td><td class="num" data-c="acc">—</td><td data-c="res"><span class="pill pt-res" data-s="none">не запускалось</span></td><td class="pt-act" data-c="act"><button type="button" class="btn btn-sm" data-run="t3"><svg class="ico"><use href="#i-flask"/></svg><span>Запустить</span></button></td></tr>
+<tr data-id="t4"><td data-c="name"><div class="pt-name"><b data-i18n="pt.t4">№4 · Глубокий блэкаут 0 В</b><span data-i18n="pt.t4.s">напряжение пропало совсем (0 В) при −55 °C</span><em data-i18n="pt.t4.c">LTO держит контроллер (V_dc не ниже U_min), ДГУ запускается сама, шкаф LTO не холоднее −40 °C</em><small class="pt-det" data-c="det"></small></div></td><td class="num" data-c="dt">—</td><td class="num" data-c="react">—</td><td class="num" data-c="acc">—</td><td data-c="res"><span class="pill pt-res" data-s="none">не запускалось</span></td><td class="pt-act" data-c="act"><button type="button" class="btn btn-sm" data-run="t4"><svg class="ico"><use href="#i-flask"/></svg><span>Запустить</span></button></td></tr>
+<tr data-id="t5"><td data-c="name"><div class="pt-name"><b data-i18n="pt.t5">№5 · Спуфинг</b><span data-i18n="pt.t5.s">поддельные пакеты: ток входа не сходится с токами выходов, или температура скачет быстрее тепловой инерции</span><em data-i18n="pt.t5.c">все 24 подделки отвергнуты по закону Кирхгофа и тепловой инерции, настоящий скачок нагрузки принят</em><small class="pt-det" data-c="det"></small></div></td><td class="num" data-c="dt">—</td><td class="num" data-c="react">—</td><td class="num" data-c="acc">—</td><td data-c="res"><span class="pill pt-res" data-s="none">не запускалось</span></td><td class="pt-act" data-c="act"><button type="button" class="btn btn-sm" data-run="t5"><svg class="ico"><use href="#i-flask"/></svg><span>Запустить</span></button></td></tr>
+<tr data-id="t6"><td data-c="name"><div class="pt-name"><b data-i18n="pt.t6">№6 · Шторм телеметрии</b><span data-i18n="pt.t6.s">50 пакетов в секунду вместе с битыми кадрами (обрыв JSON, мусор, строки больше 4 КБ, __proto__, NaN), затем перегрузка вдвое</span><em data-i18n="pt.t6.c">парсер стабилен, буфер ограничен, ни один аварийный пакет не потерян, всё сверх 50 пакетов в секунду отбрасывается</em><small class="pt-det" data-c="det"></small></div></td><td class="num" data-c="dt">—</td><td class="num" data-c="react">—</td><td class="num" data-c="acc">—</td><td data-c="res"><span class="pill pt-res" data-s="none">не запускалось</span></td><td class="pt-act" data-c="act"><button type="button" class="btn btn-sm" data-run="t6"><svg class="ico"><use href="#i-flask"/></svg><span>Запустить</span></button></td></tr>
+</tbody></table></div>
+</section>
+
+</div>
+</section>
+
+
 </main>
 
 <!-- Inspector: выезжающий стеклянный лист 320 px -->
@@ -322,6 +462,7 @@
 <button type="button" class="md-btn" data-view="graph"><svg class="ico"><use href="#i-graph"/></svg><span data-i18n="dock.graph">Граф</span></button>
 <button type="button" class="md-btn" data-view="audit"><svg class="ico"><use href="#i-audit"/></svg><span data-i18n="dock.audit">Аудит</span></button>
 <button type="button" class="md-btn" data-view="plugins"><svg class="ico"><use href="#i-plug"/></svg><span data-i18n="dock.plugins">Плагины</span></button>
+<button type="button" class="md-btn" data-view="pinn"><svg class="ico"><use href="#i-chip"/></svg><span data-i18n="dock.pinn">Обучение</span></button>
 <button type="button" class="md-btn" data-open="settings"><svg class="ico"><use href="#i-gear"/></svg><span data-i18n="dock.settings">Настройки</span></button>
 </nav>
 
@@ -522,6 +663,17 @@
 <div class="hw-list" id="hwI2c"></div>
 </div>
 
+<div class="hw-sec pnp" id="hwPnp"><h4 data-i18n="sa.h">Автораспознавание датчиков (Plug-and-Play)</h4>
+<p class="pnp-lead" data-i18n="sa.lead">Система сама определяет модель датчика по адресу I²C, назначает роль, подключает формулу PINN и включает узел на графе.</p>
+<div class="pnp-demo" id="pnpDemo" hidden>
+<label class="pnp-pick"><span data-i18n="sa.pick">Датчик для проверки горячего подключения</span><select class="inp" id="pnpPick" aria-label="Датчик для проверки горячего подключения" data-i18n-aria="sa.pick"></select></label>
+<button type="button" class="btn btn-pri" id="pnpGo"><svg class="ico"><use href="#i-plug"/></svg><span data-i18n="sa.go">Подключить и распознать датчик</span></button>
+</div>
+<p class="pnp-note" id="pnpDemoNote" hidden data-i18n="sa.demo.note">Демонстрация: подключение имитируется. Настоящие датчики распознаются автоматически по ответу ESP32 на поиск устройств I²C.</p>
+<div class="pnp-list" id="pnpList" aria-live="polite"></div>
+<p class="hw-empty" id="pnpNone" data-i18n="sa.none">Пока ни один датчик не распознан.</p>
+</div>
+
 <div class="hw-sec"><h4 data-i18n="hw.ws.h">Шлюз FastAPI (WebSocket)</h4>
 <form class="hw-ws" id="hwWsForm" novalidate>
 <input class="inp mono" id="hwWsUrl" type="text" inputmode="url" spellcheck="false" autocomplete="off" aria-label="Адрес шлюза" data-i18n-aria="hw.ws.h" placeholder="ws://127.0.0.1:8765/ws">
@@ -531,7 +683,7 @@
 
 <div class="hw-sec"><h4 data-i18n="hw.live.h">Последний пакет</h4>
 <div class="hw-live" id="hwLive">
-<span><small>T</small><b data-k="T">—</b><u>°C</u></span><span><small>Tamb</small><b data-k="Ta">—</b><u>°C</u></span><span><small>I</small><b data-k="I">—</b><u>A</u></span><span><small>U</small><b data-k="U">—</b><u data-i18n="u.kv">кВ</u></span><span><small>a</small><b data-k="acc">—</b><u>g</u></span>
+<span><small>T</small><b data-k="T">—</b><u>°C</u></span><span><small>Tamb</small><b data-k="Ta">—</b><u>°C</u></span><span><small>I</small><b data-k="I">—</b><u>A</u></span><span><small>U</small><b data-k="U">—</b><u data-i18n="u.kv">кВ</u></span><span><small>a</small><b data-k="acc">—</b><u>g</u></span><span><small>v</small><b data-k="v">—</b><u data-i18n="u.mps">м/с</u></span>
 </div>
 <pre class="pre-box hw-log" id="hwLog" aria-live="off"></pre>
 </div>
@@ -738,10 +890,13 @@ return { alarm: plugin.packet.temp > plugin.params.threshold };</textarea></div>
 <script src="scripts/app/plugin-pack.js"></script>
 <script src="scripts/app/plugin-host.js"></script>
 <script src="scripts/app/pinn-simulator.js"></script>
+<script src="scripts/app/sensor-autodetect.js"></script>
+<script src="scripts/app/pinn-trainer.js"></script>
 <script src="scripts/app/obsidian-graph.js"></script>
 <script src="scripts/app/scada-ui.js"></script>
 <script src="scripts/app/plugin-ui.js"></script>
 <script src="scripts/app/hardware-ui.js"></script>
+<script src="scripts/app/trainer-ui.js"></script>
 <script src="scripts/app/app-shell.js"></script>
 </body>
 </html>

@@ -14,6 +14,9 @@
    Сохранение — когда симуляция остыла после перетаскивания, при выходе из вида / сессии и при закрытии вкладки. Координаты хранятся в «широкой»
    ориентации (на телефоне граф транспонирован — изометрия), поэтому раскладка переносится между ПК и телефоном. «Сбросить раскладку» очищает запись.
 
+   ЭТАП 4: отложенная подгонка камеры (fit) после смены ориентации экрана больше не «слепая» — отменяется, как только пользователь взял узел, камеру, колесо, щипок, миникарту или стрелки
+   (stats().orientFit показывает, что таймер ещё ждёт).
+
    Данные потоков — PINN.flows(), состояния узлов — PINN.state(). Отрисовка идёт только пока вид «Граф» открыт.
    API: window.ObsidianGraph = { init, start, stop, resize, fit, focus, select, setPinned, nodes, edges, byId, onSelect, onBackground, hover, selected, camera, isRunning,
                                  stats, lod, layout, saveLayout, loadLayout, resetLayout, togglePin, pins } */
@@ -27,7 +30,7 @@ const ptrs = new Map(); let pinch = null, panning = null, lastTap = { n: null, t
 const opt = { rep: 60, len: 150, flow: 50, showS: true, showR: true, showF: true };
 let cbSelect = null, cbBg = null, pulses = 0;
 const SEED = { in1: [-330, -120], joint: [-150, -120], bus1: [50, -70], in2: [-330, 140], bus2: [-100, 150], ats: [70, 70], s_ir: [-200, -270], s_cur: [60, -240], s_vib: [-50, -250], core: [270, -110], lto: [420, 30], dgu: [340, 190] };
-const DOT = { joint: 8.5, core: 7.5, source: 6.5, backup: 5.6, bus: 5.6, breaker: 5, sensor: 3.8 };      // радиусы точек в мировых px (на экране × k^0.85, не меньше 2.2)
+const DOT = { joint: 11.5, core: 10, source: 9, backup: 8.2, bus: 8.2, breaker: 7.4, sensor: 5.8 };       // ЭТАП 5: радиусы объёмных точек в мировых px (на экране × k^0.85, не меньше 2.2)
 const LOD = { lab: 0, fx: 0, sub: 0 };                                                                  // 0..1: названия узлов / формулы на линиях / значения под названиями
 const lay = { uid: null, ready: false, dirty: false, saved: false, timer: 0, at: 0 };                    // раскладка текущего пользователя
 const TT = (k, p) => (g.I18N ? g.I18N.t(k, p) : k);
@@ -93,7 +96,7 @@ function fit(instant) {
   camT.x = (bb.x0 + bb.x1) / 2; camT.y = (bb.y0 + bb.y1) / 2 - (padT - padB) / (2 * k); camT.k = k; camT.on = true;
   if (instant) { cam.x = camT.x; cam.y = camT.y; cam.k = camT.k; camT.on = false; }
 }
-function focus(id) { const n = byId[id]; if (!n) return; camT.x = n.x; camT.y = n.y; camT.k = Math.max(cam.k, 1); camT.on = true; }
+function focus(id) { const n = byId[id]; if (!n) return; cancelOrientFit(); camT.x = n.x; camT.y = n.y; camT.k = Math.max(cam.k, 1); camT.on = true; }
 function zoomAt(px, py, f) {
   const k0 = cam.k, k1 = clamp(k0 * f, 0.18, 3), x = wx(px), y = wy(py); cam.k = k1; cam.x = x - (px - W / 2) / k1; cam.y = y - (py - H / 2) / k1; camT.on = false;
 }
@@ -202,6 +205,65 @@ function drawLabel(n, x, y, r, st, P, alphaV, back) {
   ctx.restore();
 }
 
+/* ---------- ЭТАП 5: индикаторы распознанных датчиков (Plug-and-Play) ----------
+   Реестр Store.sensors (его ведёт SensorAutoDetect) → PINN.bindings(): у каждого узла, к которому привязан распознанный датчик, в правом верхнем углу точки появляется маркер:
+   зелёный — данные этой роли реально идут, жёлтый — датчик распознан, но данных нет. Список обновляется раз в 0,4 с и сразу по abai:sensors; полный перечень — в подсказке узла. */
+let detMap = {}, detAt = 0;
+function detOf(id) {
+  const now = performance.now();
+  if (now - detAt > 400) {
+    detAt = now; detMap = {};
+    try { (g.PINN.bindings ? g.PINN.bindings() : []).forEach(b => (b.nodes || []).forEach(nid => { (detMap[nid] = detMap[nid] || []).push(b); })); } catch (e) { detMap = {}; }
+  }
+  return detMap[id] || null;
+}
+function drawDet(x, y, r, list, P) {
+  const live = list.some(b => b.live), br = Math.max(2.4, Math.min(4.4, r * 0.3 + 1.6)), bx = x + r * 0.8 + 1, by = y - r * 0.8 - 1;
+  ctx.fillStyle = live ? P.ok : P.warn; ctx.strokeStyle = g.Store.rgba(P.bg, 0.95); ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.stroke(); ctx.fill();
+}
+
+/* ---------- ЭТАП 5: объёмная точка — «сфера» из четырёх слоёв ----------
+   1) контактная тень под точкой, центр (x, y + r·0.28);
+   2) радиальный градиент со световым полюсом (x − r·0.34, y − r·0.34): светлый → основной цвет узла (состояние) → тёмный край;
+   3) внутренний ободок 1 px с рефлексом: свет сверху слева, отражённый свет снизу справа;
+   4) резкий блик в верхней левой четверти.
+   Работает на любом LOD: у самых мелких точек (r < 3.4 px) ободок отключается, блик не меньше 0.7 px, тень остаётся. Цвет разбирается без DOM (hex / rgb(a), кэш);
+   незнакомый формат цвета (теоретически: пользовательский акцент) рисуется плоской точкой, как раньше. Цвет и яркость задают тема и состояние — Obsidian-минимализм сохранён: без внешних подсветок и контуров. */
+const colMemo = new Map();
+function rgbOf(c) {
+  const key = String(c || ''); let v = colMemo.get(key); if (v !== undefined) return v; let m; v = null;
+  if ((m = /^#([0-9a-f]{3})$/i.exec(key.trim()))) v = m[1].split('').map(x => parseInt(x + x, 16));
+  else if ((m = /^#([0-9a-f]{6})$/i.exec(key.trim()))) { const n = parseInt(m[1], 16); v = [n >> 16, (n >> 8) & 255, n & 255]; }
+  else if ((m = /^rgba?\(([^)]+)\)/i.exec(key))) { const p = m[1].split(',').map(x => parseFloat(x)); if (p.length >= 3 && p.slice(0, 3).every(isFinite)) v = p.slice(0, 3).map(x => clamp(Math.round(x), 0, 255)); }
+  if (colMemo.size > 96) colMemo.clear(); colMemo.set(key, v); return v;
+}
+const mixW = (rgb, t) => (t >= 0 ? rgb.map(c => Math.round(c + (255 - c) * t)) : rgb.map(c => Math.round(c * (1 + t))));                  // t > 0 — к белому, t < 0 — к чёрному
+const cssRGB = (rgb, a) => 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (a == null ? 1 : a) + ')';
+function sphere(x, y, r, col, P) {
+  const rgb = rgbOf(col), lt = !!P.light;
+  if (!rgb) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); return; }
+  const hi = mixW(rgb, lt ? 0.5 : 0.62), lo = mixW(rgb, lt ? -0.4 : -0.55), edge = mixW(rgb, lt ? -0.58 : -0.72);
+  /* 1. контактная тень */
+  const sy0 = y + r * 0.28, sh = ctx.createRadialGradient(x, sy0, r * 0.2, x, sy0, r * 1.28);
+  sh.addColorStop(0, 'rgba(0,0,0,' + (lt ? 0.3 : 0.5) + ')'); sh.addColorStop(0.62, 'rgba(0,0,0,' + (lt ? 0.12 : 0.22) + ')'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(x, sy0, r * 1.28, 0, TAU); ctx.fill();
+  /* 2. тело: свет из полюса (x − r·0.34, y − r·0.34) */
+  const bg = ctx.createRadialGradient(x - r * 0.34, y - r * 0.34, r * 0.04, x + r * 0.1, y + r * 0.1, r * 1.12);
+  bg.addColorStop(0, cssRGB(hi)); bg.addColorStop(0.42, cssRGB(rgb)); bg.addColorStop(0.82, cssRGB(lo)); bg.addColorStop(1, cssRGB(edge));
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  /* 3. внутренний ободок 1 px с рефлексом */
+  if (r >= 3.4) {
+    const rg = ctx.createLinearGradient(x - r, y - r, x + r, y + r), bounce = mixW(rgb, 0.45);
+    rg.addColorStop(0, 'rgba(255,255,255,' + (lt ? 0.55 : 0.34) + ')'); rg.addColorStop(0.4, 'rgba(255,255,255,0)'); rg.addColorStop(0.62, cssRGB(bounce, 0)); rg.addColorStop(1, cssRGB(bounce, lt ? 0.5 : 0.62));
+    ctx.strokeStyle = rg; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, Math.max(0.5, r - 0.5), 0, TAU); ctx.stroke();
+  }
+  /* 4. резкий блик (небольшой эллипс, повёрнутый вдоль направления света) */
+  const hr = Math.max(0.7, r * 0.2), hx = x - r * 0.38, hy = y - r * 0.4;
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(-0.72); ctx.fillStyle = 'rgba(255,255,255,' + (r < 3.4 ? 0.8 : 0.92) + ')';
+  ctx.beginPath(); ctx.ellipse(0, 0, hr * 1.25, hr * 0.78, 0, 0, TAU); ctx.fill(); ctx.restore();
+}
+
 /* ---------- отрисовка ---------- */
 function draw(now, dt) {
   const P = g.Store.palette(), S = g.PINN.state(), F = g.PINN.flows(), pn = now / 1000, k = cam.k, ease = 1 - Math.pow(0.0008, dt), lightK = P.light ? 0.6 : 1;
@@ -262,7 +324,7 @@ function draw(now, dt) {
     }
   });
 
-  /* узлы: залитые точки со свечением */
+  /* узлы: объёмные сферы (4 слоя) со мягким свечением */
   const order = nodes.slice().sort((a, b) => a.r - b.r); let late = null;
   order.forEach(n => {
     if (n.vis < 0.02) return;
@@ -275,8 +337,9 @@ function draw(now, dt) {
     ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, hr, 0, TAU); ctx.fill();
     if (n === selected) { ctx.strokeStyle = g.Store.rgba(P.acc, 0.95); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r + 5.5, 0, TAU); ctx.stroke(); }
     if (n.pin) { ctx.strokeStyle = g.Store.rgba(P.mute, 0.55); ctx.lineWidth = 1; ctx.setLineDash([2, 2.5]); ctx.beginPath(); ctx.arc(x, y, r + 3.2, 0, TAU); ctx.stroke(); ctx.setLineDash([]); }   // закреплён пользователем
-    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    sphere(x, y, r, col, P);
     if (n.crit) { ctx.strokeStyle = g.Store.rgba(P.bg, 0.55); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, Math.max(1, r - 2.2), 0, TAU); ctx.stroke(); }                    // у критичного узла — тонкое «ядро»
+    const dl = detOf(n.id); if (dl && dl.length) drawDet(x, y, r, dl, P);                                    // маркер «датчик распознан» (Plug-and-Play)
     ctx.restore();
     /* подписи: наведённая рисуется последней и на подложке — читается поверх соседних, и видна даже при полном отдалении */
     const la = n.vis * LOD.lab * (0.4 + 0.6 * n.hl) * n.lab;
@@ -297,7 +360,7 @@ function drawMini(P) {
   const vx0 = wx(0) * s + ox, vy0 = wy(0) * s + oy, vx1 = wx(W) * s + ox, vy1 = wy(H) * s + oy;
   mctx.strokeStyle = P.acc; mctx.lineWidth = 1.2; mctx.fillStyle = g.Store.rgba(P.acc, 0.08); mctx.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0); mctx.strokeRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
 }
-function miniMove(e) { const r = mm.getBoundingClientRect(), m = mm._m; if (!m) return; const px = e.clientX - r.left, py = e.clientY - r.top; camT.x = (px - m.ox) / m.s; camT.y = (py - m.oy) / m.s; camT.k = cam.k; camT.on = true; }
+function miniMove(e) { cancelOrientFit(); const r = mm.getBoundingClientRect(), m = mm._m; if (!m) return; const px = e.clientX - r.left, py = e.clientY - r.top; camT.x = (px - m.ox) / m.s; camT.y = (py - m.oy) / m.s; camT.k = cam.k; camT.on = true; }
 
 /* ---------- ввод ---------- */
 function pick(px, py) {
@@ -307,6 +370,7 @@ function pick(px, py) {
 }
 const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 function onDown(e) {
+  cancelOrientFit();                                                                                        // пользователь взял узел / камеру: отложенный fit после смены ориентации больше не нужен
   cv.setPointerCapture && cv.setPointerCapture(e.pointerId); const [px, py] = pos(e); ptrs.set(e.pointerId, { x: px, y: py });
   if (ptrs.size === 2) { const p = Array.from(ptrs.values()); pinch = { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), k: cam.k }; drag = null; panning = null; return; }
   const n = pick(px, py);
@@ -338,11 +402,12 @@ function onUp(e) {
     }
   } else if (panning) { const p = panning; panning = null; cv.classList.remove('drag'); if (!p.moved) { select(null, true); } }
 }
-function onWheel(e) { e.preventDefault(); const [px, py] = pos(e); zoomAt(px, py, Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0012))); }
+function onWheel(e) { e.preventDefault(); cancelOrientFit(); const [px, py] = pos(e); zoomAt(px, py, Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0012))); }
 function onLeave() { if (!drag) { hover = null; cv.classList.remove('node'); hideTip(); } }
 function showTip(n, px, py) {
   if (!tip) return; const S = g.PINN.state(), st = nodeState(n, S);
-  tip.textContent = TT(n.k) + (st.sub ? ' · ' + st.sub : '') + (n.pin ? ' · ' + TT('g.pinned') : ''); tip.style.left = Math.min(W - 40, px + 16) + 'px'; tip.style.top = Math.min(H - 40, py + 14) + 'px'; tip.classList.add('on');
+  const dl = detOf(n.id);
+  tip.textContent = TT(n.k) + (st.sub ? ' · ' + st.sub : '') + (n.pin ? ' · ' + TT('g.pinned') : '') + (dl && dl.length ? ' · ' + TT('g.detected') + ': ' + dl.map(b => b.model).join(', ') : ''); tip.style.left = Math.min(W - 40, px + 16) + 'px'; tip.style.top = Math.min(H - 40, py + 14) + 'px'; tip.classList.add('on');
 }
 function hideTip() { if (tip) tip.classList.remove('on'); }
 function select(n, user) {
@@ -350,6 +415,7 @@ function select(n, user) {
   if (user) { if (selected && cbSelect) cbSelect(selected); else if (!selected && was && cbBg) cbBg(); else if (!selected && cbBg) cbBg(); }
 }
 function onKey(e) {
+  if (/^(\+|=|-|Arrow.*)$/.test(e.key)) cancelOrientFit();                                                  // зум и стрелки — управление камерой руками
   if (e.key === '+' || e.key === '=') zoomAt(W / 2, H / 2, 1.2); else if (e.key === '-') zoomAt(W / 2, H / 2, 1 / 1.2); else if (e.key === '0') fit(false);
   else if ((e.key === 'p' || e.key === 'P') && selected) togglePin(selected);
   else if (e.key.indexOf('Arrow') === 0) { const s = 40 / cam.k; if (e.key === 'ArrowLeft') cam.x -= s; if (e.key === 'ArrowRight') cam.x += s; if (e.key === 'ArrowUp') cam.y -= s; if (e.key === 'ArrowDown') cam.y += s; camT.on = false; e.preventDefault(); }
@@ -359,14 +425,18 @@ function onKey(e) {
 /* ориентация раскладки: исходная — «широкая»; на вертикальном экране (телефон) узлы транспонируются, чтобы граф занимал всю высоту, а не узкую полосу.
    Транспонирование — изометрия (отражение по диагонали): длины связей и физика не меняются, а в Store.layout координаты всегда «широкие».
    Гистерезис 1.12 / 0.9 защищает от экранной клавиатуры. */
-let portrait = false;
+let portrait = false, orientT = 0;
+/* ЭТАП 4: после смены ориентации камера один раз сама подгоняется под раскладку (fit через 1.4 с, когда узлы «успокоились»). Раньше этот таймер был слепым:
+   если пользователь за это время взял узел, повёл камеру, зумил колесом / щипком / миникартой или двигался стрелками, fit всё равно срабатывал и «уводил» камеру
+   из-под руки. Теперь таймер хранится и отменяется любым действием пользователя с камерой / узлом (cancelOrientFit), а при срабатывании ещё раз проверяет, что рука не на графе. */
+const cancelOrientFit = () => { if (orientT) { clearTimeout(orientT); orientT = 0; } };
 function autoOrient() {
   if (!W || !H || !nodes.length) return; const p = H > W * 1.12, l = H < W * 0.9;
   if ((p && !portrait) || (l && portrait)) {
-    portrait = p;
+    portrait = p; cancelOrientFit();
     nodes.forEach(n => { const t = n.x; n.x = n.y; n.y = t; if (n.fx != null) { const u = n.fx; n.fx = n.fy; n.fy = u; } n.vx = n.vy = 0; });
     if (frames === 0) { const a0 = alpha; alpha = 0.6; for (let i = 0; i < 260; i++) physics(1); alpha = Math.max(a0, 0.04); fit(true); }   // до первого кадра: раскладка уже устоялась
-    else { reheat(0.6); setTimeout(() => { if (!drag && running) fit(false); }, 1400); }
+    else { reheat(0.6); orientT = setTimeout(() => { orientT = 0; if (!drag && !panning && !pinch && running) fit(false); }, 1400); }
   }
 }
 function resize() {
@@ -392,7 +462,7 @@ function start() {
   if (fresh || !cam.k || (cam.x === 0 && cam.y === 0 && frames === 0)) fit(true);
   raf = requestAnimationFrame(frame);
 }
-function stop() { running = false; cancelAnimationFrame(raf); flushSave(); }
+function stop() { running = false; cancelAnimationFrame(raf); cancelOrientFit(); flushSave(); }
 function setOpt(k, v) { opt[k] = v; if (k === 'rep' || k === 'len') reheat(0.7); if (k === 'showS' || k === 'showR') { camT.on = false; } }
 function setPinned(v) {
   pinned = !!v; nodes.forEach(n => { if (pinned) { n.fx = n.x; n.fy = n.y; } else if (!n.pin) { n.fx = null; n.fy = null; } }); if (!pinned) reheat(0.5);
@@ -418,11 +488,12 @@ function init() {
   const th = $('gpToggle'), pn = $('gPanel'); if (th && pn) th.addEventListener('click', () => { const c = pn.dataset.c === '1' ? '0' : '1'; pn.dataset.c = c; th.setAttribute('aria-expanded', c === '1' ? 'false' : 'true'); });
   if (g.matchMedia && g.matchMedia('(max-width:820px)').matches && pn) { pn.dataset.c = '1'; th.setAttribute('aria-expanded', 'false'); }
   g.addEventListener('abai:lang', () => { wrapLabels(); setPinned(pinned); });
+  g.addEventListener('abai:sensors', () => { detAt = 0; });
 }
 const lodInfo = () => ({ k: +cam.k.toFixed(3), labels: +LOD.lab.toFixed(3), formulas: +LOD.fx.toFixed(3), values: +LOD.sub.toFixed(3), level: LOD.lab < 0.15 ? 'dots' : LOD.sub < 0.5 ? 'names' : 'full' });
 g.ObsidianGraph = { init, start, stop, resize, fit, focus, select: id => { select(id, false); }, setPinned, nodes: () => nodes, edges: () => edges, byId: id => byId[id],
   onSelect: f => { cbSelect = f; }, onBackground: f => { cbBg = f; }, hover: () => hover, selected: () => selected, camera: () => cam, isRunning: () => running,
   lod: lodInfo, layout: layoutMap, saveLayout, loadLayout, resetLayout, togglePin, pins: () => nodes.filter(n => n.pin).map(n => n.id),
   stats: () => ({ fps: Math.round(fpsAvg), frames, nodes: nodes.length, edges: edges.length, pulses, k: +cam.k.toFixed(3), alpha: +alpha.toFixed(4), W, H, dpr, pinned,
-    labelsAlpha: +LOD.lab.toFixed(3), formulasAlpha: +LOD.fx.toFixed(3), layoutSaved: lay.saved, uid: lay.uid, pins: nodes.filter(n => n.pin).length, portrait }) };
+    labelsAlpha: +LOD.lab.toFixed(3), formulasAlpha: +LOD.fx.toFixed(3), layoutSaved: lay.saved, uid: lay.uid, pins: nodes.filter(n => n.pin).length, portrait, orientFit: !!orientT }) };
 })(window);

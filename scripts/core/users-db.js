@@ -4,27 +4,40 @@
    любое привилегированное действие предъявляет «серверу» подписанный токен сессии (Bearer), а «сервер» проверяет подпись и права.
 
    Что изменено по аудиту безопасности:
-   1. RBAC больше НЕ читается из localStorage (раньше abai.perms_override: в консоли можно было дописать себе права).
-      Матрица прав живёт в памяти замыкания этого файла, зеркалится в sessionStorage ТОЛЬКО с HMAC-печатью (подмена = сброс + событие abai:tamper).
-      Права текущей сессии зашиты в подписанный токен и читаются через Store.session.has() — это иммутабельный объект в памяти.
+   1. RBAC больше НЕ читается из открытого localStorage (раньше abai.perms_override: в консоли можно было дописать себе права).
+      Матрица прав живёт в запечатанной записи «серверной БД» (см. этап 4). Права текущей сессии зашиты в подписанный токен и читаются
+      через Store.session.has() — это иммутабельный объект в памяти.
    2. Открытых паролей нет: только хеши PBKDF2-HMAC-SHA256 в формате passlib «$pbkdf2-sha256$раунды$соль$хеш».
       Phase 2: на сервере те же пароли хранятся как bcrypt/argon2id, клиент хешей не видит. Демо-пароли для показа жюри — в demo-data.js (только DEMO_MODE).
-   3. Временные пароли после одобрения заявки хранятся как ХЕШ в запечатанном sessionStorage (раньше abai.pass_override: открытый текст в localStorage).
+   3. Временные пароли после одобрения заявки хранятся как ХЕШ (раньше abai.pass_override: открытый текст в localStorage).
    4. QR / ссылки: ?code=123456 в URL запрещён. Ссылка = <адрес>#abai-qr=<JWT-образный токен HS256>: подпись, срок жизни (QR_TTL_S),
       тип, одноразовый jti (личный QR гасится после входа). Токен в #-части не уходит на сервер, в логи и в Referer, и сразу стирается из адресной строки.
    5. 6-значные коды — TOTP на HMAC-SHA256 (RFC 6238, окно 30 с, допуск ±1), а не FNV-хеш. Универсальный PIN жюри существует только в DEMO_MODE.
-   6. Подбор: 5 неудач подряд (пароль, PIN) → блокировка 30 с, дальше удвоение до 5 мин (счётчик запечатан в sessionStorage).
+   6. Подбор: 5 неудач подряд (пароль, PIN) → блокировка 30 с, дальше удвоение до 5 мин (счётчик запечатан в sessionStorage, он — на вкладку).
    7. Бэкап не содержит прав (perms) и паролей; при импорте права из файла игнорируются — иначе правка .json = повышение привилегий.
 
+   ЭТАП 4 — «СЕРВЕРНАЯ БД» ПЕРЕЖИВАЕТ ВЫХОД, F5 И ВТОРУЮ ВКЛАДКУ.
+   Раньше матрица прав и хеши временных паролей жили в sessionStorage и стирались при выходе (Store.session.end → wipeSession): права, выданные
+   диспетчеру под eng.rza, исчезали после «Выйти», а временный пароль — после F5. Теперь это «серверные» данные, а не «сессионные»:
+     abai.db.rbac       матрица прав {userId: {CAN_*: bool}}                         (запечатано HMAC)
+     abai.db.tmp        хеши временных паролей {userId: «$pbkdf2-sha256$…»}          (запечатано HMAC)
+     abai.db.tmp_plain  временные пароли для администратора {requestId: «nonce.шифр»} (запечатано HMAC + гамма HMAC-CTR, чтобы пароль не лежал открытым текстом;
+                        ключ в клиентском JS, поэтому это ОБФУСКАЦИЯ, а не шифрование: честная защита — только сервер в Phase 2)
+   Каждое чтение проверяет печать (seal + timingSafeEqual); при несовпадении запись стирается, значение = по умолчанию, событие abai:tamper.
+   Чтение «сквозное»: запись каждый раз берётся из localStorage (с кэшем по тексту), поэтому правка из другой вкладки видна сразу.
+   wipeSession() стирает ТОЛЬКО abai.s.tok, abai.s.fail, abai.s.hwlast — «серверные» данные выход не трогает.
+   Заявки на сброс пароля (abai.pwd_requests) получили поля used / usedTs: вход по временному паролю гасит открытую копию и помечает заявку использованной.
+
    ЧЕСТНО О ГРАНИЦАХ: ключ подписи ниже лежит в клиентском JS, поэтому это МОК: он защищает от подмены через консоль/хранилище и от случайных
-   ошибок, но не от человека, который прочитал исходники и отлаживает страницу. Настоящая граница доверия — сервер (Phase 2).
-   Формат токенов и точки вызова (issue / redeem / verify / reissue) уже совпадают с будущими REST-эндпоинтами:
+   ошибок, но не от человека, который прочитал исходники и отлаживает страницу (и умеет вернуть старую валидную запись целиком).
+   Настоящая граница доверия — сервер (Phase 2). Формат токенов и точки вызова (issue / redeem / verify / reissue) уже совпадают с будущими REST-эндпоинтами:
        POST /api/v1/auth/login          → authenticate()      POST /api/v1/auth/qr          → qr.issue(bearer)
        POST /api/v1/auth/qr/redeem      → qr.redeem(token)    POST /api/v1/auth/refresh     → reissue(bearer)
        PUT  /api/v1/rbac/{uid}/{perm}   → setPerm(...,bearer) POST /api/v1/auth/pwd/resolve  → resolve(...,bearer)
+       GET  /api/v1/auth/pwd/status     → requestStatus(q)    GET  /api/v1/auth/pwd/{id}/tmp → tempFor(id, bearer)
 
-   Публичный API: window.UsersDB. События (window): abai:pwdrequest, abai:pwdresolved, abai:tamper, abai:rbac {userId, perm, value}.
-   Событие abai:auth шлёт scripts/auth/auth.js, abai:session — Store.session. */
+   Публичный API: window.UsersDB. События (window): abai:pwdrequest, abai:pwdresolved, abai:pwdused, abai:tamper, abai:rbac {userId, perm, value}.
+   Событие abai:auth шлёт scripts/auth/auth.js, abai:session — Store.session. Изменения из других вкладок приходят как abai:rbac / abai:pwdsync {remote:true} от Store.sync. */
 (function (g) {
 'use strict';
 const C = g.CryptoLite;
@@ -41,7 +54,10 @@ const JURY_UNIVERSAL_PIN = DEMO ? '261126' : '';                                
 /* МОК серверного ключа подписи (см. «честно о границах»). Phase 2: ключ только в FastAPI, ротация по kid. */
 const SIGN_KEY = 'abai.mock.hs256/2026-11/NOT-A-SECRET/real-key-lives-on-the-server-in-phase-2';
 const K = { last: 'abai.pwd_last', req: 'abai.pwd_requests', dev: 'abai.jury_devices', jti: 'abai.used_jti' };       // localStorage: ничего, что давало бы права
-const SK = { rbac: 'abai.s.rbac', tmp: 'abai.s.tmp', fail: 'abai.s.fail' };                                           // sessionStorage: только запечатанные блобы
+const DBK = Object.freeze({ rbac: 'abai.db.rbac', tmp: 'abai.db.tmp', plain: 'abai.db.tmp_plain' });                 // localStorage: запечатанная «серверная БД» (этап 4)
+const SK = { fail: 'abai.s.fail' };                                                                                  // sessionStorage: запечатанный счётчик неудачных попыток (на вкладку)
+const SESSION_KEYS = Object.freeze(['abai.s.tok', 'abai.s.fail', 'abai.s.hwlast']);                                   // единственное, что стирает wipeSession()
+const LEGACY_SESSION_KEYS = ['abai.s.rbac', 'abai.s.tmp'];                                                            // этап 3: права и хеши в sessionStorage — теперь не используются
 
 const PERMS = Object.freeze(['CAN_SWITCH_RELAY', 'CAN_EDIT_PINN', 'CAN_ROLLBACK_LOGS', 'CAN_MANAGE_PLUGINS']);
 const mk = (a, b, c, d) => Object.freeze({ CAN_SWITCH_RELAY: a, CAN_EDIT_PINN: b, CAN_ROLLBACK_LOGS: c, CAN_MANAGE_PLUGINS: d });
@@ -58,15 +74,23 @@ const USERS = Object.freeze([
 /* хеш «несуществующего» пароля: неизвестный логин проверяется столько же времени, сколько неверный пароль (нет тайминговой утечки существования учётки) */
 const DUMMY_HASH = '$pbkdf2-sha256$29000$EzrfWvACL.1knx1T5UpEyQ$yEsIphXHGjF4mtZF0zN2fhcwmn0eWMZRqyH.na.b.Zo';
 
-/* ---------- localStorage: только непривилегированные данные (заявки, лимиты, счётчик устройств, погашенные jti) ---------- */
+const emit = (name, detail) => { try { g.dispatchEvent(new CustomEvent(name, { detail })); } catch (e) { /* ok */ } };
+/* сообщить остальным вкладкам, что ключ изменён (BroadcastChannel несёт текст; без Store остаётся событие storage) */
+const announce = (k, raw) => { try { if (g.Store && g.Store.sync) g.Store.sync.publish(k, raw); } catch (e) { /* Store ещё не загружен */ } };
+
+/* ---------- localStorage: непривилегированные данные (заявки, лимиты, счётчик устройств, погашенные jti) ---------- */
 const mem = {};
 const load = (k, d) => { try { const v = g.localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return k in mem ? mem[k] : d; } };
-const save = (k, v) => { mem[k] = v; try { g.localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* остаётся в памяти вкладки */ } };
+const save = (k, v) => { mem[k] = v; const raw = JSON.stringify(v); try { g.localStorage.setItem(k, raw); } catch (e) { /* остаётся в памяти вкладки */ } announce(k, raw); };
 
-/* ---------- sessionStorage с печатью целостности (HMAC): живёт до закрытия вкладки, подмену видно ---------- */
-const SS = (() => { try { const s = g.sessionStorage; s.setItem('abai.s.probe', '1'); s.removeItem('abai.s.probe'); return s; } catch (e) { return null; } })();
-const sMem = {}, tampered = [];
+/* ---------- печать целостности (HMAC-SHA256 по имени ключа и телу): подмена видна, перенос записи в другой ключ невозможен ---------- */
 const seal = (k, body) => C.b64u.enc(C.hmac(SIGN_KEY, 'seal|' + k + '|' + body));
+const tampered = [];
+const tamperEvent = k => { tampered.push(k); emit('abai:tamper', { key: k }); };
+
+/* ---------- sessionStorage с печатью: ТОЛЬКО счётчик неудачных попыток (живёт до закрытия вкладки) ---------- */
+const SS = (() => { try { const s = g.sessionStorage; s.setItem('abai.s.probe', '1'); s.removeItem('abai.s.probe'); return s; } catch (e) { return null; } })();
+const sMem = {};
 function sPut(k, obj) { const b = JSON.stringify(obj), rec = JSON.stringify({ b, s: seal(k, b) }); sMem[k] = rec; if (SS) { try { SS.setItem(k, rec); } catch (e) { /* квота */ } } }
 function sDel(k) { delete sMem[k]; if (SS) { try { SS.removeItem(k); } catch (e) { /* ok */ } } }
 function sGet(k, d) {
@@ -74,20 +98,51 @@ function sGet(k, d) {
   if (raw == null) raw = k in sMem ? sMem[k] : null;
   if (raw == null) return d;
   try { const r = JSON.parse(raw); if (r && typeof r.b === 'string' && C.timingSafeEqual(seal(k, r.b), String(r.s))) return JSON.parse(r.b); } catch (e) { /* ниже: подмена */ }
-  tampered.push(k); sDel(k); try { g.dispatchEvent(new CustomEvent('abai:tamper', { detail: { key: k } })); } catch (e) { /* ok */ } return d;
+  sDel(k); tamperEvent(k); return d;
 }
+LEGACY_SESSION_KEYS.forEach(k => { if (SS) { try { SS.removeItem(k); } catch (e) { /* ok */ } } });
 
-/* ---------- RBAC-матрица («серверное» состояние): в памяти + печать в sessionStorage; localStorage НЕ читается ---------- */
-let rbac = sGet(SK.rbac, {});
-if (!rbac || typeof rbac !== 'object') rbac = {};
-const permsOf = u => { const d = rbac[u.id] || {}, o = {}; PERMS.forEach(p => { o[p] = p in d ? d[p] === true : u.perms[p] === true; }); return Object.freeze(o); };
+/* ---------- «серверная БД»: запечатанный localStorage, сквозное чтение (запись другой вкладки видна сразу) ---------- */
+const LS = (() => { try { const s = g.localStorage; s.setItem('abai.db.probe', '1'); s.removeItem('abai.db.probe'); return s; } catch (e) { return null; } })();
+const dbMem = {}, dbMemo = {}, dbQuota = {};
+const dbRead = k => { if (!LS || dbQuota[k]) return k in dbMem ? dbMem[k] : null; try { return LS.getItem(k); } catch (e) { return k in dbMem ? dbMem[k] : null; } };
+function dbWrite(k, rec) { dbMem[k] = rec; if (!LS) return; try { LS.setItem(k, rec); delete dbQuota[k]; } catch (e) { dbQuota[k] = true; } }
+function dbRemove(k) { delete dbMem[k]; delete dbMemo[k]; delete dbQuota[k]; if (LS) { try { LS.removeItem(k); } catch (e) { /* ok */ } } }
+/* значение — ТОЛЬКО для чтения (кэш общий): перед правкой делайте копию Object.assign({}, …) */
+function dbGet(k, d) {
+  const raw = dbRead(k);
+  if (raw == null) { delete dbMemo[k]; return d; }
+  const m = dbMemo[k]; if (m && m.raw === raw) return m.val;                                                   // текст не менялся — повторно HMAC не считаем
+  try {
+    const r = JSON.parse(raw);
+    if (r && typeof r.b === 'string' && typeof r.s === 'string' && C.timingSafeEqual(seal(k, r.b), r.s)) { const v = JSON.parse(r.b); dbMemo[k] = { raw, val: v }; return v; }
+  } catch (e) { /* ниже: подмена */ }
+  dbRemove(k); tamperEvent(k); return d;                                                                        // подмена = сброс записи + abai:tamper
+}
+function dbPut(k, obj) {
+  const b = JSON.stringify(obj), rec = JSON.stringify({ b, s: seal(k, b) });
+  dbWrite(k, rec); dbMemo[k] = { raw: rec, val: obj }; announce(k, rec);
+}
+function dbDel(k) { dbRemove(k); announce(k, null); }
+const dbObj = k => { const v = dbGet(k, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+
+/* временные пароли для администратора: поверх печати — гамма HMAC-CTR (nonce.шифр). Ключ в клиентском JS ⇒ это обфускация, а не шифрование */
+function keystream(nonce, n) { const o = new Uint8Array(n); for (let i = 0, c = 0; i < n; i += 32, c++) { const h = C.hmac(SIGN_KEY, 'enc|' + nonce + '|' + c); o.set(h.subarray(0, Math.min(32, n - i)), i); } return o; }
+function encPw(pw) { const nonce = C.randomId(9), b = C.utf8(String(pw)), ks = keystream(nonce, b.length), o = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) o[i] = b[i] ^ ks[i]; return nonce + '.' + C.b64u.enc(o); }
+function decPw(s) {
+  const a = String(s).split('.'); if (a.length !== 2) return '';
+  let o; try { o = C.b64u.dec(a[1]); } catch (e) { return ''; }
+  const ks = keystream(a[0], o.length), b = new Uint8Array(o.length); for (let i = 0; i < o.length; i++) b[i] = o[i] ^ ks[i];
+  try { return new TextDecoder().decode(b); } catch (e) { return ''; }
+}
+/* подмена, случившаяся ДО загрузки страницы, всплывает сразу (журнал аудита покажет её через integrity()) */
+dbObj(DBK.rbac); dbObj(DBK.tmp); dbObj(DBK.plain);
+
+/* ---------- RBAC-матрица и временные хеши («серверное» состояние) ---------- */
+const permsOf = u => { const d = dbObj(DBK.rbac)[u.id], row = d && typeof d === 'object' ? d : {}, o = {}; PERMS.forEach(p => { o[p] = p in row ? row[p] === true : u.perms[p] === true; }); return Object.freeze(o); };
 const pub = u => Object.freeze({ id: u.id, login: u.login, code: u.code, fio: u.fio, role: u.role, roleLabel: u.roleLabel, perms: permsOf(u) });
 const byId = id => { const u = USERS.find(x => x.id === String(id)); return u ? pub(u) : null; };
-
-/* ---------- временные пароли (после одобрения заявки): только хеш, только sessionStorage с печатью ---------- */
-let tmpHash = sGet(SK.tmp, {});
-if (!tmpHash || typeof tmpHash !== 'object') tmpHash = {};
-const hashOf = u => (typeof tmpHash[u.id] === 'string' ? tmpHash[u.id] : u.hash);
+const hashOf = u => { const t = dbObj(DBK.tmp)[u.id]; return typeof t === 'string' ? t : u.hash; };
 
 /* ---------- защита от подбора ---------- */
 const FAIL_MAX = 5, LOCK_BASE_S = 30, LOCK_CAP_S = 300;
@@ -119,16 +174,20 @@ const denied = a => (a ? { ok: false, reason: 'FORBIDDEN' } : { ok: false, reaso
 const tick = () => new Promise(r => setTimeout(r, 0));                           // отдать кадр браузеру: кнопка успеет показать «проверяю» до тяжёлого PBKDF2
 
 /* ======================= ВХОД ПО ПАРОЛЮ ======================= */
-/* → Promise<{ok:true, user, token} | {ok:false, reason:'EMPTY'|'NO_USER'|'BAD_PASS'|'LOCKED', userId?, retryMs?}>
-   Причины NO_USER / BAD_PASS различаются только для журнала и тестов; на экран выводится одно нейтральное сообщение (защита от перебора логинов). */
+/* → Promise<{ok:true, user, token, tmpUsed?} | {ok:false, reason:'EMPTY'|'NO_USER'|'BAD_PASS'|'LOCKED', userId?, retryMs?}>
+   Причины NO_USER / BAD_PASS различаются только для журнала и тестов; на экран выводится одно нейтральное сообщение (защита от перебора логинов).
+   tmpUsed — id заявки, по временному паролю которой вошли (заявка помечена used, открытая копия пароля стёрта). */
 async function authenticate(query, password) {
   if (!String(query || '').trim() || !String(password || '')) return { ok: false, reason: 'EMPTY' };
   const lk = lockLeft(); if (lk > 0) return { ok: false, reason: 'LOCKED', retryMs: lk };
   await tick();
-  const u = find(query), ok = C.verifyPassword(String(password), u ? hashOf(u) : DUMMY_HASH);
+  const u = find(query), hash = u ? hashOf(u) : DUMMY_HASH, ok = C.verifyPassword(String(password), hash);
   if (!u) { noteFail(); return { ok: false, reason: 'NO_USER' }; }
   if (!ok) { noteFail(); return { ok: false, reason: 'BAD_PASS', userId: u.id }; }
-  noteOk(); return { ok: true, user: pub(u), token: issueSession(u, 'password') };
+  noteOk();
+  const used = hash !== u.hash ? markTmpUsed(u.id) : null;                          // вошли по временному паролю
+  const res = { ok: true, user: pub(u), token: issueSession(u, 'password') }; if (used) res.tmpUsed = used.id;
+  return res;
 }
 
 /* ======================= RBAC (только с токеном администратора) ======================= */
@@ -136,8 +195,9 @@ function setPerm(userId, perm, value, bearer) {
   const a = actor(bearer); if (!a || a.payload.role !== 'admin') return denied(a);
   const u = USERS.find(x => x.id === String(userId));
   if (!u || PERMS.indexOf(perm) < 0 || u.role === 'jury') return { ok: false, reason: 'BAD_ARGS' };
-  const old = permsOf(u)[perm]; rbac[u.id] = Object.assign({}, rbac[u.id], { [perm]: !!value }); sPut(SK.rbac, rbac);
-  try { g.dispatchEvent(new CustomEvent('abai:rbac', { detail: { userId: u.id, perm, value: !!value, old } })); } catch (e) { /* ok */ }
+  const old = permsOf(u)[perm], all = Object.assign({}, dbObj(DBK.rbac));
+  all[u.id] = Object.assign({}, all[u.id], { [perm]: !!value }); dbPut(DBK.rbac, all);
+  emit('abai:rbac', { userId: u.id, perm, value: !!value, old });
   return { ok: true, userId: u.id, perm, old, value: !!value };
 }
 
@@ -157,10 +217,10 @@ function requestReset(query) {
   const req = { id: 'PW-' + ts.toString(36).toUpperCase(), ts, userId: u.id, login: u.login, code: u.code, fio: u.fio, text: body, to: ENTERPRISE_ADMIN_EMAIL, status: 'PENDING' };
   const last = load(K.last, {}); last[u.id] = ts; save(K.last, last);
   const list = load(K.req, []); list.push(req); save(K.req, list);
-  g.dispatchEvent(new CustomEvent('abai:pwdrequest', { detail: req }));        // store.js пишет PWD_RESET в журнал аудита
+  emit('abai:pwdrequest', req);                                                  // app-shell пишет PWD_RESET в журнал аудита
   return { ok: true, request: req, to: ENTERPRISE_ADMIN_EMAIL, subject: MAIL_TEMPLATE.subject, body, mailto, nextAt: ts + RESET_LIMIT_MS };
 }
-const allRequests = () => load(K.req, []);
+const allRequests = () => { const l = load(K.req, []); return Array.isArray(l) ? l : []; };
 const pending = () => allRequests().filter(r => r.status === 'PENDING');
 const TMP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';                          // без похожих символов (0/o, 1/l/i)
 function resolve(id, approve, by, bearer) {
@@ -171,11 +231,37 @@ function resolve(id, approve, by, bearer) {
   let tmp = null;
   if (approve) {
     tmp = 'Tmp-' + Array.prototype.map.call(C.randomBytes(6), b => TMP_ALPHABET[b % TMP_ALPHABET.length]).join('');
-    tmpHash[r.userId] = C.hashPassword(tmp); sPut(SK.tmp, tmpHash);             // в хранилище — только хеш; открытый вид получает только одобривший администратор
+    const th = Object.assign({}, dbObj(DBK.tmp)); th[r.userId] = C.hashPassword(tmp); dbPut(DBK.tmp, th);          // в «БД» — хеш: им проверяется вход
+    const pl = Object.assign({}, dbObj(DBK.plain));                                                              // открытая копия — только для администратора, пока пароль не использован
+    list.forEach(o => { if (o !== r && o.userId === r.userId) delete pl[o.id]; });                                // прежние временные пароли этого сотрудника больше не действуют
+    pl[r.id] = encPw(tmp); dbPut(DBK.plain, pl);
   }
   save(K.req, list);
-  g.dispatchEvent(new CustomEvent('abai:pwdresolved', { detail: { request: r, tempPassword: tmp } }));
+  emit('abai:pwdresolved', { request: r, tempPassword: tmp });
   return { ok: true, request: r, tempPassword: tmp };
+}
+/* открытый временный пароль по заявке: только администратору (Bearer), пока им не вошли. Нет права / нет пароля → '' */
+function tempFor(reqId, bearer) {
+  const a = actor(bearer); if (!a || a.payload.role !== 'admin') return '';
+  const r = allRequests().find(x => x.id === String(reqId)); if (!r || r.status !== 'APPROVED' || r.used) return '';
+  const s = dbObj(DBK.plain)[r.id]; return typeof s === 'string' ? decPw(s) : '';
+}
+/* вход по временному паролю состоялся: заявка → used, открытая копия пароля стирается (хеш остаётся: пароль действует до следующего сброса) */
+function markTmpUsed(uid) {
+  const list = allRequests(); let hit = null;
+  for (let i = list.length - 1; i >= 0; i--) { const r = list[i]; if (r && r.userId === uid && r.status === 'APPROVED' && !r.used) { hit = r; break; } }
+  if (!hit) return null;
+  hit.used = true; hit.usedTs = Date.now(); save(K.req, list);
+  const pl = Object.assign({}, dbObj(DBK.plain)); if (hit.id in pl) { delete pl[hit.id]; dbPut(DBK.plain, pl); }
+  emit('abai:pwdused', { request: hit });
+  return hit;
+}
+/* статус ПОСЛЕДНЕЙ заявки сотрудника (экран входа, окно «Забыли пароль»): → {ok, userId, status:'NONE'|'PENDING'|'APPROVED'|'REJECTED', used, id, ts, resolvedTs} | {ok:false, reason:'NO_USER'} */
+function requestStatus(query) {
+  const u = find(query); if (!u) return { ok: false, reason: 'NO_USER' };
+  let last = null; allRequests().forEach(r => { if (r && r.userId === u.id && (!last || (+r.ts || 0) >= (+last.ts || 0))) last = r; });
+  if (!last) return { ok: true, userId: u.id, status: 'NONE', used: false };
+  return { ok: true, userId: u.id, status: last.status, used: !!last.used, id: last.id, ts: +last.ts || 0, resolvedTs: +last.resolvedTs || 0 };
 }
 function resetLimit(userId, bearer) {                                            // служебное: снять лимит (админ; в DEMO_MODE и для тестов без токена)
   if (!DEMO) { const a = actor(bearer); if (!a || a.payload.role !== 'admin') return denied(a); }
@@ -279,28 +365,30 @@ const pin = {
 };
 
 /* ======================= БЭКАП: заявки и лимиты (права и пароли — НИКОГДА) ======================= */
-const snapshot = () => ({ requests: load(K.req, []), last: load(K.last, {}) });
+const snapshot = () => ({ requests: allRequests(), last: load(K.last, {}) });
 function restore(d) {
   if (!d || typeof d !== 'object') return false;
   if (Array.isArray(d.requests)) save(K.req, d.requests.filter(r => r && typeof r.id === 'string' && /^(PENDING|APPROVED|REJECTED)$/.test(r.status)));
   if (d.last && typeof d.last === 'object') save(K.last, d.last);
   return true;                                                                  // d.perms (старые бэкапы) сознательно игнорируется
 }
-function resetDemo() { save(K.req, []); save(K.last, {}); rbac = {}; sDel(SK.rbac); tmpHash = {}; sDel(SK.tmp); sDel(SK.fail); }
-/* вызывается Store при выходе: стирает из sessionStorage ВСЕ ключи abai.s.* (токен сессии, печати RBAC / временных паролей / счётчика попыток).
-   «Серверное» состояние (матрица прав, временные хеши) остаётся только в памяти страницы — до перезагрузки; после F5 мок-сервер стартует заново. */
+/* «Сброс демо-данных»: заявки, лимиты, права, временные пароли (хеши и открытые копии) и счётчик попыток — к исходному состоянию */
+function resetDemo() { save(K.req, []); save(K.last, {}); dbDel(DBK.rbac); dbDel(DBK.tmp); dbDel(DBK.plain); sDel(SK.fail); }
+/* вызывается Store при выходе: стирает из sessionStorage ТОЛЬКО токен сессии, счётчик неудачных попыток и «последний канал оборудования».
+   «Серверная БД» (abai.db.*) и заявки выход не трогает: права и временные пароли переживают выход и F5. */
 function wipeSession() {
+  delete sMem[SK.fail];
   if (!SS) return;
-  try { const del = []; for (let i = 0; i < SS.length; i++) { const k = SS.key(i); if (k && k.indexOf('abai.s.') === 0) del.push(k); } del.forEach(k => SS.removeItem(k)); } catch (e) { /* ok */ }
+  SESSION_KEYS.forEach(k => { try { SS.removeItem(k); } catch (e) { /* ok */ } });
 }
 
 /* ======================= публичный API ======================= */
-g.UsersDB = Object.freeze({ ENTERPRISE_ADMIN_EMAIL, MAIL_TEMPLATE, RESET_LIMIT_MS, JURY_BASE_URL, PERMS, DEMO,
+g.UsersDB = Object.freeze({ ENTERPRISE_ADMIN_EMAIL, MAIL_TEMPLATE, RESET_LIMIT_MS, JURY_BASE_URL, PERMS, DEMO, DB_KEYS: DBK, SESSION_KEYS,
   jury: Object.freeze(jury), qr: Object.freeze(qr), pin: Object.freeze(pin), devices, countDevice, publicBase,           // вложенные API тоже заморожены: из консоли их методы не подменить
   list: () => USERS.map(pub), find: q => { const u = find(q); return u ? pub(u) : null; },
   juryUser: () => pub(juryAcc()), authenticate, byId, verifySession, reissue, snapshot, restore, resetDemo, wipeSession,
   permsOf: id => { const u = USERS.find(x => x.id === String(id)); return u ? permsOf(u) : null; }, setPerm,
   lockLeft, integrity: clear => { const t = tampered.slice(); if (clear) tampered.length = 0; return t; },
-  remainingMs: leftMs, formatRemaining: fmtLeft, formatClock: fmtClock, requestReset, pending, allRequests, resolve, resetLimit,
+  remainingMs: leftMs, formatRemaining: fmtLeft, formatClock: fmtClock, requestReset, requestStatus, pending, allRequests, resolve, tempFor, resetLimit,
   drawQR: (cv, text) => g.QRJury.drawQR(cv, g.QRJury.encodeBest(text)) });               // совместимость со старым API
 })(window);

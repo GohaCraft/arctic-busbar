@@ -11,8 +11,13 @@
    • Срок сессии истёк или обнаружена подмена токена → принудительный выход с пояснением.
    • Баг дрожи: окно входа больше не «гаснет» при неверном пароле: встряска идёт через Web Animations API и не трогает CSS-анимацию появления .card
      (раньше при снятии класса .shake заново проигрывался cardIn с opacity:0 — окно уходило в темноту).
+   ЭТАП 4:
+   • «Выйти» стирает только токен и счётчик неудач (UsersDB.wipeSession): права RBAC и временные пароли живут в запечатанной «серверной БД», а не в sessionStorage.
+   • Настройки у каждой учётной записи свои (Store: abai.settings.<id>); на экране входа действует профиль гостя. Вход применяет профиль сотрудника, выход возвращает гостевой.
+   • Окно «Забыли пароль»: строка статуса последней заявки (ожидает / одобрена — обратитесь к администратору / отклонена), живое обновление между вкладками.
+   • Кнопка «Вход по QR» — только значок (aria-label / title). Клавиатура телефона: класс .kbd на <html> и --kb (watchViewport) — карточка входа сжимается без прокрутки.
    События (window): abai:auth {type:'login'|'logout', user, via, ts, restored?}; via: password | jury-test | jury-code | jury-scan | jury-link | session-code | session-scan | session-link | restore.
-   Слушает abai:session-ok, abai:session, abai:lang, abai:pwdrequest / abai:pwdresolved. Публичное API: window.AuthApp. */
+   Слушает abai:session-ok, abai:session, abai:lang, abai:pwdrequest / abai:pwdresolved / abai:pwdused / abai:pwdsync. Публичное API: window.AuthApp. */
 (function (g) {
 'use strict';
 const $ = id => document.getElementById(id), qa = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s)), B = document.body, H = document.documentElement;
@@ -140,9 +145,27 @@ function buildDemo() {
 }
 function initMode() {
   buildDemo();
-  const qb = $('qrBtn'); if (qb) { const k = DEMO ? 'auth.qr' : 'auth.qr2', t = DEMO ? 'auth.qr.t' : 'auth.qr2.t'; qb.querySelector('span').setAttribute('data-i18n', k); qb.setAttribute('data-i18n-title', t); }
+  /* ЭТАП 4: кнопка QR — только значок (компактное стекло 40×40 / 42×42): подписи-текста нет, смысл дают aria-label и title; в DEMO_MODE и в боевом режиме они разные */
+  const qb = $('qrBtn'); if (qb) { const t = DEMO ? 'auth.qr.t' : 'auth.qr2.t'; qb.setAttribute('data-i18n-title', t); qb.setAttribute('data-i18n-aria', t); }
+  const en = qa('#drawer .tp-phone > .dim')[0]; if (en) en.setAttribute('data-i18n', DEMO ? 'qr.enter' : 'qr.pin');             // DEMO: код с экрана ПК; боевой режим: личный PIN из профиля
   B.dataset.mode = DEMO ? 'demo' : 'prod';
-  g.I18N.apply($('card'));
+  g.I18N.apply($('card')); g.I18N.apply($('drawer'));
+}
+
+/* ---------- экранная клавиатура телефона ----------
+   Окно входа должно оставаться целиком видимым: когда видимая область (visualViewport) низкая, на <html> ставится класс .kbd (стили сжимают отступы
+   .brand-row / .pane / .foot), при совсем низкой — .kbd-tight; --kb — высота клавиатуры для нижней шторки QR. То же делает @media (max-height:560px).
+   Поле пароля и «Войти в систему» после сжатия помещаются без прокрутки; сфокусированное поле при необходимости подводится в видимую часть. */
+function watchViewport() {
+  const vv = g.visualViewport; let raf = 0;
+  const apply = () => {
+    raf = 0; const h = vv ? vv.height : g.innerHeight, kb = vv ? Math.max(0, Math.round(g.innerHeight - vv.height - vv.offsetTop)) : 0;
+    H.style.setProperty('--kb', kb + 'px'); H.classList.toggle('kbd', h < 560); H.classList.toggle('kbd-tight', h < 400);
+    const a = document.activeElement; if (kb > 80 && a && a.closest && a.closest('#loginForm')) { const b = $('loginBtn'); if (b) b.scrollIntoView({ block: 'nearest' }); }
+  };
+  const sched = () => { if (!raf) raf = requestAnimationFrame(apply); };
+  if (vv) { vv.addEventListener('resize', sched); vv.addEventListener('scroll', sched); }
+  g.addEventListener('resize', sched); g.addEventListener('orientationchange', sched); apply();
 }
 
 /* ---------- восстановление пароля ---------- */
@@ -152,11 +175,21 @@ function trap(e, root) {
   if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
 }
 function rcvMsg(text, kind) { const m = $('rcvMsg'); m.textContent = text || ''; m.className = 'msg ' + (kind || 'err'); m.hidden = !text; }
+/* ЭТАП 4: статус ПОСЛЕДНЕЙ заявки сотрудника — при открытии окна, при вводе, при изменении «серверной БД» из другой вкладки (администратор одобрил / отклонил),
+   при смене языка и при возврате на вкладку. Тексты: «Ожидает рассмотрения администратором» / «Одобрена — обратитесь к администратору за временным паролем» / «Отклонена»;
+   если сотрудник уже вошёл с выданным временным паролем — «использован». Заявок нет или сотрудник не найден — строка скрыта. */
+const RCV_ST = { PENDING: ['pending', 'info'], APPROVED: ['approved', 'ok'], REJECTED: ['rejected', 'err'] };
+function rcvStatus() {
+  const el = $('rcvStat'); if (!el) return; const q = $('rcvUser').value.trim(), r = q ? DB().requestStatus(q) : null, k = r && r.ok ? RCV_ST[r.status] : null;
+  if (!k) { el.hidden = true; el.textContent = ''; delete el.dataset.st; return; }
+  const key = r.status === 'APPROVED' && r.used ? 'used' : k[0], text = T('rcv.st.' + key);
+  el.dataset.st = key; el.className = 'msg ' + (key === 'used' ? 'info' : k[1]); if (el.textContent !== text) el.textContent = text; el.hidden = false;
+}
 function stopRcvTimer() { clearInterval(S.rcvTimer); S.rcvTimer = 0; }
 function openRcv() {
   closePop(); if (g.QRJury) g.QRJury.toggle(false);
   const hit = DB().find($('loginUser').value); $('rcvUser').value = hit ? hit.login : $('loginUser').value.trim();
-  rcvMsg(''); $('rcvLimit').hidden = true; $('rcvSent').hidden = true; stopRcvTimer(); $('rcvSend').disabled = false;
+  rcvMsg(''); $('rcvLimit').hidden = true; $('rcvSent').hidden = true; stopRcvTimer(); $('rcvSend').disabled = false; rcvStatus();
   rcv.hidden = false; if ('inert' in $('stage')) $('stage').inert = true; setTimeout(() => $('rcvUser').focus(), 40);
 }
 function closeRcv(silent) { if (rcv.hidden) return; rcv.hidden = true; stopRcvTimer(); if ('inert' in $('stage')) $('stage').inert = false; if (!silent) $('rcvLink').focus(); }
@@ -171,9 +204,10 @@ function showLimit(r) {
 }
 function showSent(r) {
   rcvMsg(''); $('sentTo').textContent = r.to; $('sentSubj').textContent = r.subject; $('sentBody').textContent = r.body; $('sentMailto').href = r.mailto;     // письмо администратору предприятия остаётся на русском
-  $('rcvReq').textContent = T('rcv.req', { id: r.request.id }); $('rcvSent').hidden = false; $('rcvLimit').hidden = true; stopRcvTimer();
+  $('rcvReq').textContent = T('rcv.req', { id: r.request.id }); $('rcvSent').hidden = false; $('rcvLimit').hidden = true; stopRcvTimer(); rcvStatus();
 }
 $('rcvLink').addEventListener('click', openRcv);
+$('rcvUser').addEventListener('input', () => { rcvStatus(); const m = $('rcvMsg'); if (!m.hidden) rcvMsg(''); });
 $('rcvClose').addEventListener('click', () => closeRcv()); $('rcvBack').addEventListener('click', () => closeRcv());
 rcv.addEventListener('mousedown', e => { if (e.target === rcv) closeRcv(); });
 rcv.addEventListener('keydown', e => trap(e, rcv));
@@ -199,7 +233,12 @@ g.addEventListener('abai:session', e => { const d = e.detail || {}; if (d.state 
 g.addEventListener('abai:lang', () => {
   renderLang(); const m = $('authMsg'); if (m && !m.hidden && m.classList.contains('info') && !S.user) authMsg(T('auth.caps'), 'info');
   if (S.rcvTimer && !$('rcvLimit').hidden && S.rcvFio) $('rcvLimit').querySelector('span').textContent = T('rcv.limit', { fio: S.rcvFio });
+  if (!rcv.hidden) rcvStatus();
 });
+/* «серверная БД» изменилась в другой вкладке (администратор одобрил / отклонил заявку, сотрудник вошёл с временным паролем) или вкладку снова показали: статус заявки перечитывается */
+g.addEventListener('abai:pwdsync', () => { if (!rcv.hidden) rcvStatus(); });
+g.addEventListener('abai:pwdused', () => { if (!rcv.hidden) rcvStatus(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !rcv.hidden) rcvStatus(); });
 
 /* ---------- публичное API ---------- */
 g.AuthApp = Object.freeze({ user: () => S.user, isAuthed: () => !!S.user, since: () => S.t0, via: () => S.via, logout, login: grant, shake, profile, clock, demo: DEMO });
@@ -207,7 +246,7 @@ g.AuthApp = Object.freeze({ user: () => S.user, isAuthed: () => !!S.user, since:
 /* ---------- старт ---------- */
 const LINK_ERR = { LEGACY: 'auth.link.legacy', EXPIRED: 'auth.link.expired', NOT_YET: 'auth.link.expired', USED: 'auth.link.used', DISABLED: 'auth.link.disabled' };
 function start() {
-  initMode(); initLang(); initPolar();
+  initMode(); initLang(); initPolar(); watchViewport();
   const r = g.QRJury && g.QRJury.consumeUrlAuth();                                                    // токен из #-части читается и сразу стирается из адресной строки
   if (r && !r.bad) { H.classList.remove('restoring'); if (!coarse()) $('loginUser').focus(); grant(r, (r.kind === 'jury' ? 'jury-' : 'session-') + 'link'); return; }
   const v = !r && ST().session.restore();                                                             // F5: проверенный токен из sessionStorage → тихий вход
