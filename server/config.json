@@ -1,0 +1,27 @@
+{
+  "host": "0.0.0.0",
+  "port": 8787,
+  "demo": true,
+  "public_url": "",
+  "static_dir": "..",
+  "cors_origins": ["*"],
+  "data_dir": "data",
+  "session_ttl_s": 28800,
+  "qr_ttl_s": 90,
+  "webhook": {
+    "url": "",
+    "extra": {},
+    "field": "text",
+    "prefix": "ARCTIC BUSBAR AI",
+    "lang": "ru",
+    "timeout_s": 5,
+    "min_interval_s": 3
+  },
+  "backup": {
+    "enabled": true,
+    "interval_h": 24,
+    "keep": 14,
+    "dir": "backups",
+    "git": { "enabled": false, "repo_dir": "", "remote": "origin", "branch": "main", "push": false, "message": "ABAI auto-backup {ts}" }
+  }
+}
