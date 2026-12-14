@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: styles/app/hardware-plugins.css  (ЭТАП 3)
+/* ARCTIC BUSBAR AI v2.5.0-prod: styles/app/hardware-plugins.css  (ЭТАП 3)
    Новые окна #app: «Подключение оборудования» (#mHardware: вкладка подключения и «Инструкция для инженеров») и добавление плагина папкой (#mPlugin:
    зона перетаскивания директории, дерево файлов, проверка manifest.json). Плюс карточка «Подключить телефон» в профиле. Токены — из tokens-shadcn.css. */
 
@@ -134,4 +134,3 @@ pre.code code{font:inherit}
   .pnp-chain li:nth-child(2)::after{display:none}
   .pnp-pick,.pnp-pick select,.pnp-demo .btn{width:100%}
 }
-

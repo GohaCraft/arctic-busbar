@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/trainer-ui.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/trainer-ui.js
    Пятый вид «Обучение PINN и краш-тесты» (#view-pinn). Здесь только интерфейс: вся логика — в pinn-trainer.js (обучение, архив, шесть краш-тестов),
    коэффициенты и журнал — в Store (Store.cal, Store.log). Модуль ничего не считает сам и ничего не пишет в Store напрямую.
 
@@ -24,7 +24,7 @@
 const D = document, $ = id => D.getElementById(id), T = (k, p) => g.I18N.t(k, p);
 const PT = () => g.PINNTrainer, ST = () => g.Store;
 const DEMO = () => !!(g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true);
-const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const IDS = ['t1', 't2', 't3', 't4', 't5', 't6'];
 const STEPS = ['scan', 'base', 'rth', 'wind', 'joint', 'kir', 'check'];
 
@@ -88,7 +88,7 @@ function busyKind() { const P = PT(); return loading ? 'load' : (P && P.busy()) 
 function renderButtons() {
   const P = PT(), b = busyKind(), a = P && P.archive(), perm = hasPerm(), S0 = ST();
   const dis = (id, v) => { const el = $(id); if (el) el.disabled = !!v; };
-  dis('pnRef', b); dis('pnFileBtn', b); dis('pnRefCsv', b);
+  dis('pnRef', b); dis('pnFileBtn', b); dis('pnRefCsv', b); dis('pnRefXlsx', b);
   dis('pnGo', b || !a || !perm);
   dis('pnReset', b || !perm || !S0 || !S0.cal || (S0.cal.isDefault() && !S0.cal.meta()));
   $('pnGoT').textContent = b === 'train' ? T('pn.go.busy') : T('pn.go');
@@ -181,11 +181,18 @@ async function loadFile(file) {
     await tick(20); const r = PT().loadText(text, file.name); if (r.ok) loaded(r); else fail(r);
   } finally { loading = false; renderButtons(); }
 }
-function downloadRef() {
+/* выгрузка эталонного архива: .xlsx (типизированные ячейки) или .csv «для Excel» (BOM, «;», десятичная запятая) — раскладка по столбцам A–G без мастера импорта */
+function saveFile(name, blob) {
+  const url = URL.createObjectURL(blob), a = D.createElement('a');
+  a.href = url; a.download = name; D.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+async function downloadRef(kind) {
   if (!DEMO() || busyKind()) return;
-  const csv = PT().referenceCsv(); if (!csv) { fail({ reason: 'DEMO_ONLY' }); return; }
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), a = D.createElement('a');
-  a.href = url; a.download = 'NTEK-2021-2026.csv'; D.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  try {
+    if (kind === 'xlsx') { const u8 = await PT().referenceXlsx(); if (!u8) { fail({ reason: 'DEMO_ONLY' }); return; } saveFile('NTEK-2021-2026.xlsx', new Blob([u8], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); return; }
+    const csv = PT().referenceCsv('excel'); if (!csv) { fail({ reason: 'DEMO_ONLY' }); return; }
+    saveFile('NTEK-2021-2026.csv', new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  } catch (e) { fail({ reason: 'BUILD' }); }
 }
 
 /* ======================= ЗАПУСК ОБУЧЕНИЯ / СБРОС ======================= */
@@ -280,12 +287,12 @@ function setView(v) { if (v === 'pinn') { refreshLog(); render(); } }
 function bind() {
   if (!$('view-pinn')) return;
   /* боевая сборка: элементов демонстрационного архива в DOM нет вообще */
-  if (!DEMO()) { ['pnRef', 'pnRefCsv', 'pnEmptyDemo'].forEach(id => { const el = $(id); if (el) el.remove(); }); }
+  if (!DEMO()) { ['pnRef', 'pnRefCsv', 'pnRefXlsx', 'pnEmptyDemo'].forEach(id => { const el = $(id); if (el) el.remove(); }); }
   else { const e = $('pnEmptyProd'); if (e) e.remove(); }
   $('pnStage').setAttribute('aria-live', 'polite');
   $('view-pinn').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
-    if (b.id === 'pnRef') loadRef(); else if (b.id === 'pnFileBtn') $('pnFile').click(); else if (b.id === 'pnRefCsv') downloadRef();
+    if (b.id === 'pnRef') loadRef(); else if (b.id === 'pnFileBtn') $('pnFile').click(); else if (b.id === 'pnRefCsv') downloadRef('csv'); else if (b.id === 'pnRefXlsx') downloadRef('xlsx');
     else if (b.id === 'pnGo') startTrain(); else if (b.id === 'pnReset') resetCal(); else if (b.id === 'ptAll') runAll();
     else if (b.dataset.run) runOne(b.dataset.run);
   });

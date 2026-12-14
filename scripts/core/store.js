@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/core/store.js  (единое хранилище состояния, БЕЗ DOM-разметки)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/core/store.js  (единое хранилище состояния, БЕЗ DOM-разметки)
    Настройки (язык, тема, акцент, фон, Полярная ночь, анимации, пояс, частота телеметрии), уставки датчиков, плагины-проекты, ЖУРНАЛ АУДИТА с откатом (Rollback),
    раскладки графа по user.id, бэкап / восстановление .json, палитра для canvas. Подключается после users-db.js и i18n.js.
    API: window.Store. События (window): abai:settings {key,value,old,profile?,remote?}, abai:thresholds {key,value,old | remote}, abai:plugins {id | remote},
@@ -29,17 +29,38 @@
    • Store.sensors {list, get, has, put, remove, clear} — реестр обнаруженных I²C-датчиков (abai.detected_sensors, тема sync «sensors», событие abai:sensors {addr|remote|cleared}).
    • Store.cal {RANGE, DEF, H0, vals, meta, get, isDefault, set, reset} — коэффициенты PINN (abai.pinn_cal, тема sync «pinncal», событие abai:pinncal {vals, old, remote?, reset?}).
      set() требует CAN_EDIT_PINN по иммутабельной сессии. Значения по умолчанию = прежние константы ядра: без калибровки поведение PINN не меняется.
-   • Бэкап хранит detected и calibration; импорт применяет их только с CAN_EDIT_PINN (иначе skipped: 'calibration' / 'sensors'). «Сброс демо-данных» возвращает и их. */
+   • Бэкап хранит detected и calibration; импорт применяет их только с CAN_EDIT_PINN (иначе skipped: 'calibration' / 'sensors'). «Сброс демо-данных» возвращает и их.
+
+   ЭТАП 6 — СЕРВЕРНЫЙ РЕЖИМ (net.js). Если найден сервер синхронизации, Store становится РЕПЛИКОЙ его состояния:
+   • Единственный источник правды — сервер. Настройки аккаунта (язык, тема, акцент, фон, анимации, пояс, частота, режим), раскладка графа, уставки, плагины,
+     датчики, калибровка PINN, расписание полярной ночи и журнал аудита приходят оттуда и уходят туда (net-docs.js). Сеттеры работают как раньше (экран реагирует
+     без задержки), но запись уходит на сервер патчем; отказ сервера (нет права, значение вне диапазона) возвращает прежнее значение.
+   • Кэш для первой отрисовки лежит в sessionStorage вкладки (исчезает при закрытии вкладки и стирается при выходе). В localStorage в серверном режиме не пишется
+     ничего об аккаунте и настройках; BroadcastChannel / storage между вкладками игнорируются — вкладки одного устройства синхронизируются так же, как разные устройства.
+   • Режим решается один раз, после ответа сервера (Net.ready). До этого записи при запуске буферизуются (hold) и либо сбрасываются в localStorage (локальный режим), либо отбрасываются.
+   • Sync.attach(транспорт) возвращает «право записи кэша» (cap) — его получает только net.js; Store.sync.store — доступ симулятора к якорю подстанции.
+   • Store.polar — общее расписание полярной ночи (даты «с» и «по», в часовом поясе станции UTC+7): data-polar на <html> включается и выключается по календарю на всех устройствах.
+   Локальный режим (файл index.html, статический хостинг без сервера, тесты) работает как на этапе 5. */
 (function (g) {
 'use strict';
 const SETKEY = 'abai.settings';
-const KEY = { settings: SETKEY, audit: 'abai.audit', thr: 'abai.thresholds', plug: 'abai.plugins', layout: 'abai.layouts', plant: 'abai.plant_state', sensors: 'abai.detected_sensors', cal: 'abai.pinn_cal' };
-const SESS_KEY = 'abai.s.tok';
-const VERSION = '2.4.0-prod', AUDIT_CAP = 500;
+const KEY = { settings: SETKEY, audit: 'abai.audit', thr: 'abai.thresholds', plug: 'abai.plugins', layout: 'abai.layouts', plant: 'abai.plant_state', sensors: 'abai.detected_sensors', cal: 'abai.pinn_cal', polar: 'abai.polar' };
+const SESS_KEY = 'abai.s.tok', SUB_KEY = 'abai.s.sub';
+const VERSION = String((g.ABAI_CONFIG && g.ABAI_CONFIG.VERSION) || '2.5.0-prod'), AUDIT_CAP = 500;
 const mem = {};
 const parse = raw => { try { return raw == null ? null : JSON.parse(raw); } catch (e) { return null; } };
-const load = (k, d) => { try { const v = g.localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return k in mem ? mem[k] : d; } };
 const emit = (name, detail) => g.dispatchEvent(new CustomEvent(name, { detail }));
+
+/* ---------- где лежит кэш: local → localStorage; remote → sessionStorage вкладки; до выбора режима записи копятся в hold ---------- */
+const store = kind => { try { const s = g[kind]; s.setItem('abai.probe', '1'); s.removeItem('abai.probe'); return s; } catch (e) { return null; } };
+const LSN = store('localStorage'), SSN = store('sessionStorage');
+let T = null, settled = false;                                                                               // T — транспорт сервера (после Sync.attach); settled — режим выбран
+const hold = new Map();
+const CS = () => (T ? SSN : LSN);
+const rawGet = k => { if (hold.has(k)) return hold.get(k); const s = CS(); if (!s) throw new Error('NOSTORE'); return s.getItem(k); };
+const rawSet = (k, raw) => { if (!settled) { hold.set(k, raw); return; } try { const s = CS(); if (s) s.setItem(k, raw); } catch (e) { /* остаётся в памяти */ } };
+const rawDel = k => { hold.delete(k); try { const s = CS(); if (s) s.removeItem(k); } catch (e) { /* ok */ } };
+const load = (k, d) => { try { const v = rawGet(k); return v ? JSON.parse(v) : d; } catch (e) { return k in mem ? mem[k] : d; } };
 const pad = n => String(n).padStart(2, '0');
 const DB = () => g.UsersDB, TT = (k, p) => (g.I18N ? g.I18N.t(k, p) : k);
 
@@ -47,7 +68,8 @@ const DB = () => g.UsersDB, TT = (k, p) => (g.I18N ? g.I18N.t(k, p) : k);
 const Sync = (function () {
   const ME = (function () { try { return g.CryptoLite.randomId(6); } catch (e) { return Math.random().toString(36).slice(2, 10); } })();
   const TOPIC = { 'abai.plant_state': 'plant', 'abai.thresholds': 'thr', 'abai.plugins': 'plugins', 'abai.audit': 'audit', 'abai.pwd_requests': 'pwd', 'abai.db.tmp': 'pwd', 'abai.db.tmp_plain': 'pwd', 'abai.db.rbac': 'rbac',
-    'abai.detected_sensors': 'sensors', 'abai.pinn_cal': 'pinncal' };                                                  // ЭТАП 5: список обнаруженных датчиков и коэффициенты PINN
+    'abai.detected_sensors': 'sensors', 'abai.pinn_cal': 'pinncal',                                                    // ЭТАП 5: список обнаруженных датчиков и коэффициенты PINN
+    'abai.polar': 'polar', 'abai.layouts': 'layout' };                                                                // ЭТАП 6: расписание полярной ночи и раскладка графа
   const BUS = 'abai.sync.bus', STALE_MS = 2500, BEAT_MS = 500;
   const topicOf = k => TOPIC[k] || (k && String(k).indexOf(SETKEY + '.') === 0 ? 'settings' : '');
   const subs = {}, seen = {}, stats = { sent: 0, recv: 0, bc: false, ls: 0 }, leaders = new Set();
@@ -57,11 +79,13 @@ const Sync = (function () {
   function fire(topic, d) { const set = subs[topic]; if (!set) return; Array.from(set).forEach(fn => { try { fn(d); } catch (e) { setTimeout(() => { throw e; }); } }); }
   /* входящее сообщение: от BroadcastChannel или из события storage. Одно и то же значение приходит двумя путями — второй отбрасывается по тексту значения */
   function onMsg(m, via) {
+    if (T) return;                                                                                   // серверный режим: вкладки и устройства общаются ТОЛЬКО через сервер (чужое сообщение из BroadcastChannel / storage не принимается)
     if (!m || m.v !== 1 || m.id === ME || !m.t) return; stats.recv++;
     if (m.key) { const raw = m.raw == null ? null : m.raw; if (seen[m.key] === raw) return; seen[m.key] = raw; }
     fire(m.t, { topic: m.t, key: m.key || '', raw: m.raw == null ? null : m.raw, data: m.d, from: m.id, via, remote: true });
   }
   function send(m) {
+    if (T) return false;
     m.v = 1; m.id = ME; stats.sent++;
     if (bc) { try { bc.postMessage(m); return true; } catch (e) { /* ниже: запасной путь */ } }
     if (m.key) return false;                                                                         // сохранённые ключи доходят через событие storage
@@ -80,20 +104,33 @@ const Sync = (function () {
     id: ME, bc: !!bc,
     /* подписка на тему: fn({topic, key, raw, data, from, via, remote:true}); возвращает функцию отписки */
     on(topic, fn) { (subs[topic] = subs[topic] || new Set()).add(fn); return () => { if (subs[topic]) subs[topic].delete(fn); }; },
-    /* краткоживущее сообщение (такты, команды, события): только живым вкладкам, на диск не пишется */
-    post(topic, data) { return send({ t: topic, d: data }); },
-    /* значение сохранённого ключа записано — сообщить остальным (BroadcastChannel несёт сам текст: не нужно ждать localStorage) */
-    publish(key, raw) { const t = topicOf(key); if (!t) return false; seen[key] = raw; return send({ t, key, raw }); },
+    /* краткоживущее сообщение (такты, команды, события): только живым вкладкам, на диск не пишется. В серверном режиме — через сервер (net-plant.js) */
+    post(topic, data) { return T ? (T.post ? T.post(topic, data) : false) : send({ t: topic, d: data }); },
+    /* значение сохранённого ключа записано — сообщить остальным (BroadcastChannel несёт сам текст: не нужно ждать localStorage).
+       Серверный режим: запись уходит на сервер (net-docs.js tap) патчем относительно его последней копии */
+    publish(key, raw) { const t = topicOf(key); if (!t) return false; seen[key] = raw; if (T) { if (T.tap) T.tap(key, raw); return true; } return send({ t, key, raw }); },
     /* записать JSON-значение синхронизируемого ключа; quiet — без BroadcastChannel (остальные вкладки увидят событие storage) */
     put(key, value, quiet) {
-      const raw = JSON.stringify(value); mem[key] = value; try { g.localStorage.setItem(key, raw); } catch (e) { /* остаётся в памяти */ }
+      const raw = JSON.stringify(value); mem[key] = value; rawSet(key, raw);
       if (quiet) seen[key] = raw; else api.publish(key, raw); return raw;
     },
     get: (key, d) => load(key, d),
-    del(key) { delete mem[key]; try { g.localStorage.removeItem(key); } catch (e) { /* ok */ } seen[key] = null; const t = topicOf(key); if (t) send({ t, key, raw: null }); },
+    del(key) { delete mem[key]; rawDel(key); seen[key] = null; const t = topicOf(key); if (t) send({ t, key, raw: null }); },
+    /* «сырой» кэш для модулей, которые хранят свой снимок под синхронизируемым ключом (якорь подстанции abai.plant_state): в серверном режиме запись якоря уходит на сервер */
+    store: Object.freeze({
+      get: key => { try { return rawGet(key); } catch (e) { return key in mem ? JSON.stringify(mem[key]) : null; } },
+      set(key, raw, force) { mem[key] = parse(raw); rawSet(key, raw); if (T && T.anchor && key === KEY.plant) T.anchor(raw, !!force); },
+      del(key) { delete mem[key]; rawDel(key); if (T && T.anchor && key === KEY.plant) T.anchor(JSON.stringify({ v: 1, ts: Date.now(), s: { source: 'none' } }), true); }      // якорь «сброшен»: источник none не подхватывается как симуляция
+    }),
+    mode: () => (T ? 'remote' : 'local'),
+    /* режим выбран net.js: remote → attach(транспорт) возвращает право записи кэша (один раз); local → settle() сбрасывает накопленные при запуске записи в localStorage */
+    attach: t => attachRemote(t, fire, topicOf),
+    settle: () => settle(),
     /* ведущая вкладка: heartbeat abai.lead.<имя> {id, ts, pr}. Берёт руководство тот, у кого нет живого heartbeat (старше 2.5 с) или кто важнее (pr выше):
-       по умолчанию pr = 1 у видимой вкладки и 0 у скрытой (скрытые вкладки браузер душит до 1 раза в секунду). on(true|false) — смена роли. */
+       по умолчанию pr = 1 у видимой вкладки и 0 у скрытой (скрытые вкладки браузер душит до 1 раза в секунду). on(true|false) — смена роли.
+       Серверный режим: тему 'plant' ведёт серверная аренда (net-plant.js), здесь остаются только остальные темы. */
     lead(name, o) {
+      if (T && T.lead && name === 'plant') return T.lead(name, o);                                   // серверный режим: роль ведущего выдаёт сервер (аренда), а не heartbeat в localStorage
       o = o || {}; const K = 'abai.lead.' + name; let is = false, dead = false, timer = 0;
       const prio = () => { try { return typeof o.pr === 'function' ? (+o.pr() || 0) : (g.document.visibilityState === 'visible' ? 1 : 0); } catch (e) { return 0; } };
       const read = () => { const v = parse((function () { try { return g.localStorage.getItem(K); } catch (e) { return null; } })()); return v && typeof v === 'object' ? v : null; };
@@ -118,20 +155,22 @@ const Sync = (function () {
   return Object.freeze(api);
 })();
 
-/* запись в localStorage + рассылка другим вкладкам (для синхронизируемых ключей). Возвращает текст, который записан */
+/* запись в кэш (local → localStorage, remote → sessionStorage) + рассылка (BroadcastChannel / сервер) для синхронизируемых ключей. Возвращает текст, который записан */
 function save(k, v) {
-  const raw = JSON.stringify(v); mem[k] = v;
-  try { g.localStorage.setItem(k, raw); } catch (e) { /* остаётся в памяти */ }
+  const raw = JSON.stringify(v); mem[k] = v; rawSet(k, raw);
   Sync.publish(k, raw); return raw;
 }
 
-/* ======================= НАСТРОЙКИ (отдельный профиль на аккаунт) ======================= */
-const DEFAULTS = { lang: 'ru', theme: 'dark', accent: null, bg: 'waves', polar: false, anim: true, tz: 'utc7', tele: 4, fps: 60, fx: true };
+/* ======================= НАСТРОЙКИ (отдельный профиль на аккаунт; на сервере — документ аккаунта) ======================= */
+/* mode — режим просмотра: null = по умолчанию (жюри → «1 взгляд», сотрудники → «Инженерный»), 'glance' | 'engineer' — выбор пользователя; tour — обучающий тур пройден.
+   Полярная ночь — НЕ настройка аккаунта: у всей подстанции одно расписание по датам (Store.polar). */
+const DEFAULTS = { lang: 'ru', theme: 'dark', accent: null, bg: 'waves', anim: true, tz: 'utc7', tele: 4, fps: 60, fx: true, mode: null, tour: false };
 const TZ = { utc3: 3, utc7: 7, utc8: 8, utc0: 0 };
 const ENUM = { lang: ['ru', 'en', 'zh', 'kk', 'be', 'uk'], theme: ['dark', 'amber', 'light'], bg: ['waves', 'aurora', 'contour', 'mesh', 'plain'], tz: Object.keys(TZ), tele: [2, 4, 10], fps: [30, 60] };
 function sane(k, v) {
   if (k === 'accent') return /^#[0-9a-f]{6}$/i.test(v || '') ? String(v).toLowerCase() : null;
-  if (k === 'anim' || k === 'fx' || k === 'polar') return v === true || v === 'true' || v === 1;
+  if (k === 'mode') return v === 'glance' || v === 'engineer' ? v : null;
+  if (k === 'anim' || k === 'fx' || k === 'tour') return v === true || v === 'true' || v === 1;
   if (k === 'tele' || k === 'fps') { v = +v; return ENUM[k].indexOf(v) >= 0 ? v : DEFAULTS[k]; }
   return ENUM[k] && ENUM[k].indexOf(v) < 0 ? DEFAULTS[k] : v;
 }
@@ -139,9 +178,12 @@ const normalize = s => { const o = {}; Object.keys(DEFAULTS).forEach(k => { o[k]
 const UID = /^[0-9A-Za-z_-]{1,24}$/;
 const profKey = p => SETKEY + '.' + p;
 const readProfile = p => { const s = load(profKey(p), null); return s && typeof s === 'object' && !Array.isArray(s) ? s : null; };
-/* id аккаунта из токена в sessionStorage (подпись здесь не проверяется — это только выбор профиля для первой отрисовки; настоящую проверку делает Session.restore) */
+/* id аккаунта для первой отрисовки: серверный режим — abai.s.sub (его кладёт net.js после проверки сервером), локальный — поле sub токена в sessionStorage
+   (подпись здесь не проверяется — это только выбор профиля; настоящую проверку делает Session.restore) */
 function peekUid() {
   try {
+    const sub0 = g.sessionStorage.getItem(SUB_KEY);
+    if (sub0 !== null) return UID.test(sub0) && sub0 !== 'guest' ? sub0 : 'guest';
     const t = g.sessionStorage.getItem(SESS_KEY); if (!t) return 'guest';
     const p = JSON.parse(g.atob(String(t).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); const sub = String(p && p.sub);
     return UID.test(sub) && sub !== 'guest' ? sub : 'guest';
@@ -152,7 +194,7 @@ let profile = peekUid();
   if (!readProfile('guest')) {                                                                       // старый общий abai.settings → гостевой профиль (один раз)
     const legacy = load(SETKEY, null);
     save(profKey('guest'), normalize(legacy && typeof legacy === 'object' ? legacy : null));
-    if (legacy !== null) { try { g.localStorage.removeItem(SETKEY); } catch (e) { /* ok */ } }
+    if (legacy !== null) { rawDel(SETKEY); }
   }
 })();
 let settings = normalize(readProfile(profile) || readProfile('guest'));
@@ -163,7 +205,6 @@ function applySetting(k) {
   const root = document.documentElement;
   if (k === 'theme') root.dataset.theme = settings.theme;
   else if (k === 'bg') root.dataset.bg = settings.bg;
-  else if (k === 'polar') root.dataset.polar = settings.polar ? '1' : '0';
   else if (k === 'accent') {
     if (settings.accent) { root.style.setProperty('--acc', settings.accent); root.style.setProperty('--acc-fg', lum(settings.accent) > .42 ? '#06121C' : '#FFFFFF'); }
     else { root.style.removeProperty('--acc'); root.style.removeProperty('--acc-fg'); }
@@ -244,10 +285,10 @@ const BUILTIN = [
   { id: 'LWIR-BLIZZARD-FILTER', cat: 'p.c3', ver: '1.1.2', lat: 8, on: true, params: { window: 5, median: true } },
   { id: 'ATS-AUTO-TRANSFER', cat: 'p.c9', ver: '1.2.1', lat: 6, on: true, params: { rul_min: 15 } },
   { id: 'LTO-DGU-STARTER', cat: 'p.c4', ver: '1.5.0', lat: 3, on: true, params: { start_delay_s: 3 } },
-  { id: 'EXPORT-XLSX-PDF', cat: 'p.c5', ver: '1.0.4', lat: 21, on: true, params: { format: 'csv', bom: true } },
-  { id: 'VOICE-ALARM-TTS', cat: 'p.c6', ver: '0.9.1', lat: 35, on: false, params: { lang: 'ru-RU', rate: 1 } },
-  { id: 'TG-WEBHOOK-GATE', cat: 'p.c7', ver: '1.2.0', lat: 120, on: false, params: { url: 'https://hooks.example.com/abai', method: 'POST' } },
-  { id: 'NANOCAD-PASSPORT', cat: 'p.c8', ver: '0.8.0', lat: 48, on: false, params: { project: 'PS-110-NORILSK', dwg: 'passport.dwg' } }
+  { id: 'EXPORT-XLSX-PDF', cat: 'p.c5', ver: '1.1.0', lat: 21, on: true, params: { xlsx: true, pdf: true, bom: true } },
+  { id: 'VOICE-ALARM-TTS', cat: 'p.c6', ver: '1.0.0', lat: 35, on: false, params: { lang: 'ru-RU', rate: 1 } },
+  { id: 'TG-WEBHOOK-GATE', cat: 'p.c7', ver: '2.0.0', lat: 120, on: false, params: { events: 'alarm', lang: 'ru' } },
+  { id: 'NANOCAD-PASSPORT', cat: 'p.c8', ver: '1.0.0', lat: 48, on: false, params: { project: 'PS-110-NORILSK', dwg: 'passport.dwg', format: 'xlsx' } }
 ];
 const clone = o => JSON.parse(JSON.stringify(o));
 /* Плагин = проект-дерево: manifest.json + точка входа (worker.js для JS, worker.py для Python) + любые вспомогательные файлы.
@@ -284,9 +325,21 @@ function syncManifest(p) {                                                      
   try { const m = JSON.parse(mf.text); m.params = p.params || {}; mf.text = JSON.stringify(m, null, 2) + '\n'; } catch (e) { mf.text = manifestOf(p) + '\n'; }
 }
 function plugDefaults() { return BUILTIN.map(p => Object.assign(clone(p), { builtin: true, lang: 'js' })); }
+/* У двух встроенных плагинов набор параметров строгий: старые резервные копии и кэш содержали другие ключи (EXPORT: format; TG-WEBHOOK-GATE: url и method — адрес вебхука
+   теперь живёт ТОЛЬКО в config.json / переменной окружения сервера). Берутся лишь известные ключи, остальное отбрасывается, недостающие — по умолчанию. */
+const STRICT = { 'EXPORT-XLSX-PDF': ['xlsx', 'pdf', 'bom'], 'TG-WEBHOOK-GATE': ['events', 'lang'] };
+function strictParams(d, saved) { const o = clone(d.params); STRICT[d.id].forEach(k => { if (k in saved && saved[k] !== null && typeof saved[k] === typeof d.params[k]) o[k] = saved[k]; }); return o; }
 function plugMerge(saved) {                                                                                   // встроенные всегда на месте, пользовательские — из сохранённого
   const by = {}; (Array.isArray(saved) ? saved : []).forEach(p => { if (p && p.id) by[p.id] = p; });
-  const out = plugDefaults().map(d => { const s = by[d.id]; if (s) { d.on = !!s.on; if (s.params && typeof s.params === 'object') d.params = s.params; delete by[d.id]; } return d; });
+  const out = plugDefaults().map(d => {
+    const s = by[d.id];
+    if (s) {
+      d.on = !!s.on;
+      if (s.params && typeof s.params === 'object') d.params = STRICT[d.id] ? strictParams(d, s.params) : s.params;
+      delete by[d.id];
+    }
+    return d;
+  });
   Object.keys(by).forEach(id => {
     const s = by[id]; if (s.builtin || !PL.ID.test(String(s.id))) return;
     const lang = s.lang === 'py' ? 'py' : 'js', nf = Array.isArray(s.files) ? normFiles(s.files) : null;
@@ -296,7 +349,7 @@ function plugMerge(saved) {                                                     
 }
 let plugs = plugMerge(load(KEY.plug, null));
 const plug = {
-  list: () => plugs, get: id => plugs.find(p => p.id === id) || null, enabled: id => { const p = plug.get(id); return !!(p && p.on); }, tree: id => { const p = plug.get(id); return p ? plugTree(p).map(f => ({ path: f.path, text: f.text })) : []; },
+  list: () => plugs, defaultOf: id => { const b = BUILTIN.find(p => p.id === id); return b ? { id: b.id, on: b.on, params: clone(b.params) } : null; }, get: id => plugs.find(p => p.id === id) || null, enabled: id => { const p = plug.get(id); return !!(p && p.on); }, tree: id => { const p = plug.get(id); return p ? plugTree(p).map(f => ({ path: f.path, text: f.text })) : []; },
   setOn(id, on) { const p = plug.get(id); if (!p) return null; const old = p.on; p.on = !!on; save(KEY.plug, plugs); emit('abai:plugins', { id, on: p.on, old }); return { old, value: p.on }; },
   setParams(id, params) { const p = plug.get(id); if (!p) return null; const old = p.params; p.params = params; syncManifest(p); save(KEY.plug, plugs); emit('abai:plugins', { id, params, oldParams: old }); return { old, value: params }; },
   /* Правка исходника пользовательского плагина: обновляет p.code и файл точки входа в дереве (manifest.json не трогаем).
@@ -333,7 +386,7 @@ const plug = {
 /* список плагинов изменила другая вкладка (вкл / выкл, параметры, новый плагин): перечитываем; PINN заново синхронизирует песочницу */
 Sync.on('plugins', d => { if (d.key !== KEY.plug) return; plugs = plugMerge(parse(d.raw)); emit('abai:plugins', { remote: true, reload: true }); });
 
-/* ======================= РАСКЛАДКИ ГРАФА ПО user.id (не привилегированные данные: localStorage допустим) ======================= */
+/* ======================= РАСКЛАДКИ ГРАФА ПО user.id (аккаунт: на сервере — документ layout; кэш — во вкладке) ======================= */
 const layoutOk = m => m && typeof m === 'object' && !Array.isArray(m);
 const layout = {
   all: () => { const a = load(KEY.layout, {}); return layoutOk(a) ? a : {}; },
@@ -433,17 +486,34 @@ Sync.on('pwd', d => { emit('abai:pwdsync', { remote: true, key: d.key }); });
 /* ======================= ЖУРНАЛ АУДИТА ======================= */
 const SYS = { userId: 'SYS', user: 'PINN-Core', role: 'system' };
 const undoers = {};
-let auditRaw = null; try { auditRaw = g.localStorage.getItem(KEY.audit); } catch (e) { auditRaw = null; }
-let audit = parse(auditRaw);
+let auditRaw = null; try { auditRaw = rawGet(KEY.audit); } catch (e) { auditRaw = null; }
+let audit = parse(auditRaw), auditTotal = 0;                                                                // auditTotal — сколько записей всего на сервере (в памяти — последние AUDIT_CAP)
 const curUser = () => Session.user;
 const nextId = () => { let m = 104200; audit.forEach(e => { const n = +String(e.id).replace(/\D/g, ''); if (n > m) m = n; }); return 'TX-' + (m + 1); };
 /* «прочитать → дописать → сохранить»: если другая вкладка успела дописать журнал, берём его актуальный вид (TX_ID не повторяются, записи не теряются) */
 function auditPull() {
-  let raw = null; try { raw = g.localStorage.getItem(KEY.audit); } catch (e) { return; }
+  if (T) return;                                                                                            // серверный режим: журнал меняют события сервера, а не соседняя вкладка
+  let raw = null; try { raw = rawGet(KEY.audit); } catch (e) { return; }
   if (raw == null || raw === auditRaw) return;
   const v = parse(raw); if (Array.isArray(v)) { audit = v; auditRaw = raw; }
 }
+/* Серверный режим: запись появляется в журнале сразу (временная: pending + lid), сервер присваивает номер TX-n, время и автора ИЗ СЕССИИ и подтверждает запись ответом.
+   Событие подстанции, вызванное командой сотрудника, несёт номер команды (cmd): сервер ставит автором того, кто её отдал. Нет права на категорию — запись снимается. */
+let lidSeq = 0;
+const SERVER_CATS = { AUTH: 1, PWD_RESET: 1 };                                                              // вход, выход и заявки на пароль записывает сам сервер (клиенту писать их запрещено)
+function logRemote(e) {
+  if (SERVER_CATS[e.cat]) return null;
+  const u = e.sys ? null : (e.userObj || curUser());
+  const lid = 'L' + Date.now().toString(36) + (++lidSeq).toString(36) + Math.random().toString(36).slice(2, 6);
+  const entry = { id: 'TX-…', lid, pending: true, ts: e.ts || Date.now(), userId: u ? u.id : SYS.userId, user: u ? u.fio : SYS.user, role: u ? u.role : SYS.role,
+    cat: e.cat, k: e.k, p: e.p || {}, node: e.node || '', old: e.old == null ? '' : String(e.old), nw: e.nw == null ? '' : String(e.nw), undo: e.undo || null, rb: false };
+  audit.unshift(entry); if (audit.length > AUDIT_CAP) audit.length = AUDIT_CAP; auditTotal++;
+  emit('abai:audit', { entry });
+  T.audit({ lid, cat: entry.cat, k: entry.k, p: entry.p, node: entry.node, old: entry.old, nw: entry.nw, undo: entry.undo, sys: !!e.sys, cmd: String(e.cmd || '') });
+  return entry;
+}
 function log(e) {
+  if (T && T.audit) return logRemote(e);
   auditPull();
   const u = e.sys ? null : (e.userObj || curUser());
   const entry = { id: nextId(), ts: e.ts || Date.now(), userId: u ? u.id : SYS.userId, user: u ? u.fio : SYS.user, role: u ? u.role : SYS.role,
@@ -492,7 +562,7 @@ function seedAudit() {
   rows.forEach(e => { delete e.tag; });
   return rows.reverse();                                                                                   // новые сверху
 }
-if (!Array.isArray(audit)) { audit = seedAudit(); auditRaw = save(KEY.audit, audit); }
+if (!Array.isArray(audit)) { audit = seedAudit(); auditRaw = save(KEY.audit, audit); }                      // (локальный режим; в серверном журнал целиком приходит с сервера)
 /* журнал дописала другая вкладка */
 Sync.on('audit', d => { if (d.key !== KEY.audit) return; const v = parse(d.raw); if (Array.isArray(v)) { audit = v; auditRaw = d.raw; emit('abai:audit', { remote: true, reload: true }); } });
 /* ЭТАП 5: подразделы журнала. Категория → подраздел. События связи с оборудованием (ev.hw.*; в записях этапа 4 они лежат в категории PINN) относятся к «Датчикам» по ключу события.
@@ -512,11 +582,54 @@ function auditSection(e) {
   return 'system';
 }
 function auditCounts(rows) { const o = { all: 0, users: 0, sensors: 0, pinn: 0, system: 0 }; (rows || audit).forEach(e => { o.all++; o[auditSection(e)]++; }); return o; }
+async function rollbackRemote(id) {
+  const e = audit.find(x => x.id === id);
+  if (!e) return { ok: false, reason: 'NOT_FOUND' };
+  if (e.pending) return { ok: false, reason: 'PENDING' };
+  if (e.rb) return { ok: false, reason: 'DONE' };
+  if (!e.undo) return { ok: false, reason: 'NO_UNDO' };
+  if (!Session.has('CAN_ROLLBACK_LOGS')) return { ok: false, reason: 'PERM' };                              // право берётся ТОЛЬКО из иммутабельной сессии (и перепроверяется сервером)
+  const fn = undoers[e.undo.kind]; if (!fn) return { ok: false, reason: 'NO_HANDLER' };
+  let r = null; try { r = await fn(e.undo.data, e); } catch (err) { r = null; }                              // обратные действия задают абсолютные значения: повтор на втором устройстве безвреден
+  if (!r) return { ok: false, reason: 'FAILED' };
+  let mark; try { mark = await T.rollback(id); } catch (err) { return { ok: false, reason: err && err.reason ? err.reason : 'FAILED' }; }
+  const i = audit.findIndex(x => x.id === id); if (i >= 0 && mark) audit[i] = mark;
+  log({ cat: 'ROLLBACK', k: 'ev.rollback', p: { tx: e.id }, node: r.node || e.node, old: r.old, nw: r.nw });
+  emit('abai:audit', { entry: mark || e, rolledBack: true }); return { ok: true, entry: mark || e };
+}
+/* Таблица журнала — ОДНА на все выгрузки: .csv, .xlsx и печатный лист (PDF) строятся из неё, поэтому столбцы и значения везде совпадают с экраном.
+   → { head: [12 заголовков], rows: [[значения-строки]], ts: [время записи, мс UTC] } */
+/* Тексты записи «как на экране»: параметры ev.demo / ev.alarm.ack — названия сценариев и аварий на языке интерфейса; коды вводов и состояний (IN1, ACTIVE …) переводятся */
+const AUDIT_TOKS = /\b(IN1|IN2|ATS|DGU|LTO|SUBSTATION)\b/g;
+function auditText(e) {
+  const p = Object.assign({}, e && e.p);
+  if (e.k === 'ev.demo') p.name = TT('demo.' + (p.name || 'reset')); else if (e.k === 'ev.alarm.ack' && p.kind) p.kind = TT('al.' + p.kind + '.t');
+  return TT(e.k, p);
+}
+function auditTok(v) {
+  const t = String(v == null ? '' : v); if (!t || !g.I18N) return t;
+  if (g.I18N.has('st.' + t)) return TT('st.' + t);
+  if (g.I18N.has('via.' + t)) return TT('via.' + t);
+  return t.replace(AUDIT_TOKS, m => TT('nt.' + m));
+}
+const AUDIT_HEAD = Object.freeze(['TX_ID', 'DATETIME', 'USER_ID', 'USER', 'ROLE', 'CATEGORY', 'NODE', 'EVENT', 'OLD', 'NEW', 'ROLLED_BACK', 'SECTION']);
+function auditTable(rows) {
+  const list = Array.isArray(rows) ? rows : audit;
+  return { head: AUDIT_HEAD.slice(), rows: list.map(e => [e.id, fmtDT(e.ts), e.userId, e.user, e.role, e.cat, e.node, auditText(e), e.old, e.nw, e.rb ? 'YES' : 'NO', auditSection(e)]), ts: list.map(e => e.ts) };
+}
+/* Ячейка, начинающаяся с = + - @ (или табуляции / возврата каретки), в Excel и LibreOffice исполняется как ФОРМУЛА, а свободный текст в журнал пишут и
+   операторы (узел, «было», «стало»): без защиты строка «=HYPERLINK(…)» сработала бы у того, кто откроет выгрузку. Такой текст получает впереди апостроф;
+   обычное число (-55, +3,5) формулой быть не может и остаётся как есть. (В .xlsx текст хранится как строка и формулой не становится — там защита не нужна.) */
+const csvSafe = v => { const t = String(v == null ? '' : v); return /^[=+\-@\t\r]/.test(t) && !/^[+-]?\d+(?:[.,]\d+)?$/.test(t) ? "'" + t : t; };
+const csvQ = v => '"' + csvSafe(v).replace(/"/g, '""') + '"';
+const csvText = (t, bom) => (bom ? '\ufeff' : '') + [t.head.map(csvQ).join(';')].concat(t.rows.map(r => r.map(csvQ).join(';'))).join('\r\n');
 const auditApi = {
   SECTIONS: AUDIT_SECTIONS, SECTION_IDS: AUDIT_SEC_IDS, section: auditSection, counts: auditCounts,
-  list: () => audit, count: () => audit.length, find: id => audit.find(e => e.id === id) || null,
+  list: () => audit, count: () => audit.length, total: () => (T ? Math.max(auditTotal, audit.length) : audit.length), find: id => audit.find(e => e.id === id) || null,
   registerUndo: (kind, fn) => { undoers[kind] = fn; },
+  /* → {ok, entry} | {ok:false, reason}. Серверный режим: Promise (отметку «откачено» ставит сервер ОДИН раз — два устройства не откатят запись дважды) */
   rollback(id) {
+    if (T && T.rollback) return rollbackRemote(id);
     auditPull();
     const e = audit.find(x => x.id === id);
     if (!e) return { ok: false, reason: 'NOT_FOUND' };
@@ -529,11 +642,9 @@ const auditApi = {
     log({ cat: 'ROLLBACK', k: 'ev.rollback', p: { tx: e.id }, node: r.node || e.node, old: r.old, nw: r.nw });
     emit('abai:audit', { entry: e2, rolledBack: true }); return { ok: true, entry: e2 };
   },
-  csv(rows) {
-    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', head = ['TX_ID', 'DATETIME', 'USER_ID', 'USER', 'ROLE', 'CATEGORY', 'NODE', 'EVENT', 'OLD', 'NEW', 'ROLLED_BACK', 'SECTION'];
-    const body = (rows || audit).map(e => [e.id, fmtDT(e.ts), e.userId, e.user, e.role, e.cat, e.node, TT(e.k, e.p), e.old, e.nw, e.rb ? 'YES' : 'NO', auditSection(e)].map(q).join(';'));
-    return '﻿' + [head.map(q).join(';')].concat(body).join('\r\n');
-  }
+  table: auditTable, text: auditText, tok: auditTok,
+  /* opt.bom === false — без метки порядка байтов (параметр bom плагина EXPORT-XLSX-PDF: по умолчанию метка есть, и русская версия Excel читает кириллицу верно) */
+  csv: (rows, opt) => csvText(auditTable(rows), !(opt && opt.bom === false))
 };
 
 /* ======================= ЭТАП 5: ОБНАРУЖЕННЫЕ ДАТЧИКИ (Plug-and-Play) ======================= */
@@ -605,6 +716,64 @@ const calApi = {
 };
 Sync.on('pinncal', d => { if (d.key !== KEY.cal) return; calSt = calLoad(parse(d.raw)); emit('abai:pinncal', { remote: true, vals: Object.assign({}, calSt.vals) }); });
 
+/* ======================= РЕЖИМ ПРОСМОТРА: «1 взгляд» / «Инженерный» ======================= */
+/* Выбор пользователя хранится в настройках аккаунта (mode: на сервере — вместе с языком и темой, одинаково на всех устройствах). Пока он не выбрал, режим зависит от входа:
+   жюри и вход по QR / коду открываются в «1 взгляд» (нельзя бросать человека с телефона на плотную SCADA-панель), сотрудники по паролю — в «Инженерном». */
+const GLANCE_VIA = ['qr', 'jury', 'pin', 'jury-code'];
+function uiMode() {
+  if (settings.mode === 'glance' || settings.mode === 'engineer') return settings.mode;
+  const inf = Session.info; if (!inf) return 'glance';
+  return inf.user.role === 'jury' || GLANCE_VIA.indexOf(inf.via) >= 0 ? 'glance' : 'engineer';
+}
+
+/* ======================= ПОЛЯРНАЯ НОЧЬ: расписание подстанции по датам (общее для всех устройств) ======================= */
+/* Вместо кнопки-сияния — две даты: «с» (включить) и «по» (выключить, включительно). Расписание — один общий документ на сервере (правит только администратор),
+   поэтому на ПК, телефоне жюри и в будущем приложении режим включается и выключается одновременно. «Сегодня» считается по поясу станции (UTC+7), а не по поясу экрана.
+   Норильск: полярная ночь примерно с 30 ноября по 13 января (источники расходятся на 1–2 дня; даты можно поправить в «Профиль → Режим станции»). */
+const STATION_TZ = 7;
+const POLAR_DEF = Object.freeze({ v: 1, enabled: true, yearly: true, from: '11-30', to: '01-13' });
+function dateOk(str, yearly) {
+  const m = (yearly ? /^(\d\d)-(\d\d)$/ : /^(\d{4})-(\d\d)-(\d\d)$/).exec(String(str || '')); if (!m) return false;
+  const mo = +m[yearly ? 1 : 2], d = +m[yearly ? 2 : 3], y = yearly ? 2000 : +m[1], t = new Date(Date.UTC(y, mo - 1, d));                  // 2000 — високий год: «02-29» допустимо
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
+}
+function polarClean(v) {                                                                                      // → {v, enabled, yearly, from, to} | null
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const yearly = v.yearly !== false, o = { v: 1, enabled: v.enabled !== false, yearly, from: String(v.from || ''), to: String(v.to || '') };
+  return dateOk(o.from, yearly) && dateOk(o.to, yearly) && (yearly || o.from <= o.to) ? o : null;
+}
+const polarFrom = v => polarClean(v) || Object.assign({}, POLAR_DEF);
+let polarCfg = polarFrom(load(KEY.polar, null)), polarOn = null;
+function polarActive(cfg, now) {
+  if (!cfg.enabled) return false;
+  const d = new Date((now == null ? Date.now() : now) + STATION_TZ * 36e5), md = pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  if (cfg.yearly) return cfg.from <= cfg.to ? md >= cfg.from && md <= cfg.to : md >= cfg.from || md <= cfg.to;       // «30.11 → 13.01» переходит через Новый год
+  const ymd = d.getUTCFullYear() + '-' + md; return ymd >= cfg.from && ymd <= cfg.to;
+}
+const polarText = c => (c.enabled ? c.from + ' → ' + c.to + (c.yearly ? ' (ежегодно)' : '') : 'OFF');
+function applyPolar(force) {
+  const on = polarActive(polarCfg); document.documentElement.dataset.polar = on ? '1' : '0';
+  if (polarOn !== on || force) { const was = polarOn; polarOn = on; if (was !== null || force) emit('abai:polar', { active: on, cfg: Object.assign({}, polarCfg) }); }
+  return on;
+}
+const polarApi = Object.freeze({
+  DEF: POLAR_DEF, STATION_TZ,
+  get: () => Object.assign({}, polarCfg), active: now => polarActive(polarCfg, now), text: polarText,
+  /* → {ok, old, cfg} | {ok:false, reason:'PERM'|'DATE'|'ORDER'}. Только администратор; сервер перепроверяет */
+  set(c) {
+    if (!Session.isAdmin()) return { ok: false, reason: 'PERM' };
+    c = c || {}; const yearly = c.yearly !== false, o = { v: 1, enabled: c.enabled !== false, yearly, from: String(c.from || ''), to: String(c.to || '') };
+    if (!dateOk(o.from, yearly) || !dateOk(o.to, yearly)) return { ok: false, reason: 'DATE' };
+    if (!yearly && o.from > o.to) return { ok: false, reason: 'ORDER' };
+    const old = polarCfg; if (polarText(old) === polarText(o)) return { ok: true, old, cfg: o, same: true };
+    polarCfg = o; save(KEY.polar, o); applyPolar(true);
+    log({ cat: 'CONFIG', k: 'ev.cfg.polar', node: 'polar', old: polarText(old), nw: polarText(o) });
+    return { ok: true, old, cfg: o };
+  }
+});
+Sync.on('polar', d => { if (d.key !== KEY.polar) return; polarCfg = polarFrom(parse(d.raw)); applyPolar(true); });
+setInterval(() => applyPolar(), 20000);                                                                        // смена суток: режим переключается сам, без перезагрузки страницы
+
 /* ======================= БЭКАП ======================= */
 function download(name, text, mime) {
   const b = new Blob([text], { type: mime || 'application/octet-stream' }), a = document.createElement('a');
@@ -617,23 +786,25 @@ const stamp = () => { const d = new Date(Date.now() + tzOffset() * 36e5); return
    Без входа импорт невозможен. Пропущенные разделы возвращаются в result.skipped. */
 const backup = {
   data: () => ({ app: 'ARCTIC BUSBAR AI', version: VERSION, ts: Date.now(), settings: Object.assign({}, settings), thresholds: Object.assign({}, thr), plugins: clone(plugs), audit: clone(audit), layouts: layout.all(), users: DB().snapshot(),
-    detected: detApi.list(), calibration: clone(calPack()) }),
+    detected: detApi.list(), calibration: clone(calPack()), polar: Object.assign({}, polarCfg) }),
   export() { if (!Session.active()) return null; const d = backup.data(); download('arctic-busbar-backup-' + stamp() + '.json', JSON.stringify(d, null, 2), 'application/json'); return d; },
   import(text) {
     if (!Session.active()) return { ok: false, reason: 'AUTH' };
     if (typeof text === 'string' && text.length > 8 * 1024 * 1024) return { ok: false, reason: 'FORMAT' };
     let d; try { d = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { return { ok: false, reason: 'JSON' }; }
     if (!d || d.app !== 'ARCTIC BUSBAR AI' || !Array.isArray(d.audit)) return { ok: false, reason: 'FORMAT' };
-    const skipped = [];
+    const skipped = []; const sync = !!T;                                                                       // серверный режим: журнал и заявки принадлежат серверу, из файла их не подменить
     Object.keys(DEFAULTS).forEach(k => { settings[k] = sane(k, d.settings && k in d.settings ? d.settings[k] : DEFAULTS[k]); });
     save(profKey(profile), settings);
     if (Session.has('CAN_EDIT_PINN')) { thr = thrFrom(d.thresholds); save(KEY.thr, thr); } else skipped.push('thresholds');
     if (Session.has('CAN_MANAGE_PLUGINS')) { plugs = plugMerge(d.plugins); save(KEY.plug, plugs); } else skipped.push('plugins');
     if (d.calibration && typeof d.calibration === 'object') { if (Session.has('CAN_EDIT_PINN')) { calSt = calLoad(d.calibration); save(KEY.cal, calPack()); } else skipped.push('calibration'); }       // ЭТАП 5: коэффициенты PINN и список датчиков — тоже только с CAN_EDIT_PINN
     if (Array.isArray(d.detected)) { if (Session.has('CAN_EDIT_PINN')) { detected = detFrom(d.detected); save(KEY.sensors, detected); } else skipped.push('sensors'); }
-    if (Session.has('CAN_ROLLBACK_LOGS')) { audit = d.audit.filter(e => e && e.id && e.ts).slice(0, AUDIT_CAP); auditRaw = save(KEY.audit, audit); } else skipped.push('audit');
+    if (d.polar && polarClean(d.polar)) { if (Session.isAdmin()) { polarCfg = polarClean(d.polar); save(KEY.polar, polarCfg); applyPolar(true); } else skipped.push('polar'); }                 // ЭТАП 6: расписание полярной ночи — только администратор
+    if (sync) skipped.push('audit');
+    else if (Session.has('CAN_ROLLBACK_LOGS')) { audit = d.audit.filter(e => e && e.id && e.ts).slice(0, AUDIT_CAP); auditRaw = save(KEY.audit, audit); } else skipped.push('audit');
     if (layoutOk(d.layouts)) { const cur = layout.all(); Object.keys(d.layouts).forEach(uid => { if (/^[0-9A-Za-z_-]{1,20}$/.test(uid) && layoutOk(d.layouts[uid])) { const keep = cur[uid]; layout.set(uid, d.layouts[uid]); if (!layout.get(uid) && keep) layout.set(uid, keep); } }); }
-    if (d.users) DB().restore(d.users);
+    if (d.users && !sync) DB().restore(d.users);
     Object.keys(DEFAULTS).forEach(applySetting); emit('abai:restored', { reason: 'import', version: d.version });
     log({ cat: 'CONFIG', k: 'ev.cfg.restore', node: 'backup.json', old: skipped.join(','), nw: skipped.length ? 'PARTIAL' : 'OK' });
     return { ok: true, audit: audit.length, version: d.version, skipped };
@@ -641,24 +812,85 @@ const backup = {
   /* «Сброс демо-данных»: журнал, уставки, плагины, раскладки, заявки, права и временные пароли — к исходному состоянию; PINN (по abai:restored reason 'reset') возвращает подстанцию в штатный режим */
   resetDemo() {
     if (!DB().DEMO || !Session.isAdmin()) return false;                                                       // сброс демо-данных — только в DEMO_MODE и только администратору
+    if (T && T.resetDemo) return T.resetDemo();                                                               // серверный режим: сбрасывает сервер и объявляет об этом всем устройствам (abai:restored 'reset'); → Promise<boolean>
     thr = thrDefaults(); save(KEY.thr, thr); plugs = plugMerge(null); save(KEY.plug, plugs); audit = seedAudit(); auditRaw = save(KEY.audit, audit); save(KEY.layout, {}); DB().resetDemo();
     detApi.clear(true); calApi.reset(true);                                                                   // ЭТАП 5: список датчиков и коэффициенты PINN — тоже к исходным
     emit('abai:restored', { reason: 'reset' }); log({ cat: 'CONFIG', k: 'ev.cfg.reset', node: 'demo', old: '', nw: 'OK' }); return true;
   },
-  size() { let n = 0; try { for (let i = 0; i < g.localStorage.length; i++) { const k = g.localStorage.key(i); if (k && k.indexOf('abai.') === 0) n += (k.length + (g.localStorage.getItem(k) || '').length) * 2; } } catch (e) { n = JSON.stringify(backup.data()).length * 2; } return n; },
+  size() { let n = 0; try { const s = CS(); for (let i = 0; i < s.length; i++) { const k = s.key(i); if (k && k.indexOf('abai.') === 0) n += (k.length + (s.getItem(k) || '').length) * 2; } } catch (e) { n = JSON.stringify(backup.data()).length * 2; } return n; },
   download
 };
 
+
+/* ======================= СЕРВЕРНЫЙ РЕЖИМ: подключение и «право записи кэша» ======================= */
+/* Локальный режим: записи, накопленные при запуске (профиль гостя, начальный журнал), сбрасываются в localStorage. Вызывается net.js, когда сервера нет. */
+function settle() {
+  if (settled) return; settled = true;
+  hold.forEach((raw, k) => { try { if (LSN) LSN.setItem(k, raw); } catch (e) { /* остаётся в памяти */ } }); hold.clear();
+}
+/* Серверный режим: память Store строится заново из кэша ЭТОЙ вкладки (sessionStorage) — localStorage в этом режиме не читается и не пишется, поэтому настройки, журнал и
+   раскладки не «прилипают» к браузеру: после выхода вкладка не помнит ничего об аккаунте, а новый вход получает всё с сервера. */
+function reboot() {
+  profile = peekUid();
+  const inf = g.Net && g.Net.info ? g.Net.info() : null;
+  settings = normalize(readProfile(profile) || readProfile('guest'));
+  thr = thrFrom(load(KEY.thr, {})); plugs = plugMerge(load(KEY.plug, null)); detected = detFrom(load(KEY.sensors, [])); calSt = calLoad(load(KEY.cal, null));
+  polarCfg = polarFrom(load(KEY.polar, null) || (inf && inf.polar));                                          // до входа расписание приходит в ответе /health
+  audit = []; auditRaw = null; auditTotal = 0;
+  Object.keys(DEFAULTS).forEach(applySetting); applyPolar(true); if (g.I18N) g.I18N.apply(document);
+}
+function attachRemote(t, fire, topicOf) {
+  if (T || !t || t.remote !== true) return null;
+  T = t; settled = true; hold.clear(); reboot();
+  const trim = () => { if (audit.length > AUDIT_CAP) audit.length = AUDIT_CAP; };
+  return Object.freeze({
+    fire: (topic, d) => fire(topic, d),
+    read: key => { try { return rawGet(key); } catch (e) { return null; } },
+    /* значение документа пришло с сервера: в кэш вкладки и подписчикам (как remote:true) — тем же путём, каким раньше приходило сообщение другой вкладки */
+    inject(key, raw) {
+      if (raw == null) rawDel(key); else rawSet(key, raw);
+      const tp = topicOf(key); if (tp) fire(tp, { topic: tp, key, raw: raw == null ? null : raw, data: undefined, from: '', via: 'net', remote: true });
+    },
+    /* настройки аккаунта с сервера: недостающие поля = значения по умолчанию (сервер удаляет поле, когда его сбросили) */
+    settings(v) {
+      if (profile === 'guest') return;
+      const next = normalize(Object.assign({}, DEFAULTS, v)); rawSet(profKey(profile), JSON.stringify(next)); adoptSettings(next, { remote: true });
+    },
+    audit: Object.freeze({
+      replace(items, total) { audit = (Array.isArray(items) ? items : []).slice(0, AUDIT_CAP); auditTotal = Math.max(audit.length, +total || 0); emit('abai:audit', { remote: true, reload: true }); },
+      add(e) { if (!e || audit.some(x => x.id === e.id)) return; audit.unshift(e); trim(); auditTotal++; emit('abai:audit', { entry: e, remote: true }); },
+      upd(e) { const i = e ? audit.findIndex(x => x.id === e.id) : -1; if (i < 0) return; audit[i] = e; emit('abai:audit', { entry: e, remote: true, rolledBack: !!e.rb }); },
+      confirm(lid, e) {                                                                                       // сервер подтвердил свою запись: временная заменяется настоящей (без дублей, если та уже пришла событием)
+        const i = audit.findIndex(x => x.lid === lid);
+        if (i >= 0) { audit[i] = e; audit = audit.filter((x, j) => j === i || x.id !== e.id); } else if (!audit.some(x => x.id === e.id)) { audit.unshift(e); trim(); auditTotal++; }
+        emit('abai:audit', { entry: e, confirmed: true });
+      },
+      drop(lid) { const n = audit.length; audit = audit.filter(x => x.lid !== lid); if (audit.length !== n) auditTotal = Math.max(audit.length, auditTotal - 1); emit('abai:audit', { remote: true, reload: true }); }
+    }),
+    /* сервер сбросил демо-данные / откатил состояние: все устройства перечитали его (PINN по abai:restored 'reset' возвращает подстанцию в штатный режим) */
+    restored: reason => emit('abai:restored', { reason: reason || 'reset', remote: true }),
+    /* выход: кэш вкладки и память Store очищаются — следующий вход (даже другого человека) начинается с чистого листа */
+    clear() {
+      [KEY.audit, KEY.thr, KEY.plug, KEY.layout, KEY.plant, KEY.sensors, KEY.cal, KEY.polar].forEach(k => { rawDel(k); delete mem[k]; });
+      try { const s = CS(); if (s) for (let i = s.length - 1; i >= 0; i--) { const k = s.key(i); if (k && k.indexOf(SETKEY + '.') === 0 && k !== profKey('guest')) s.removeItem(k); } } catch (e) { /* ok */ }
+      thr = thrDefaults(); plugs = plugMerge(null); detected = []; calSt = calLoad(null); audit = []; auditTotal = 0;
+      const inf = g.Net && g.Net.info ? g.Net.info() : null; polarCfg = polarFrom(inf && inf.polar); applyPolar(true);
+    }
+  });
+}
+
 /* ======================= запуск ======================= */
+/* версия — только из config.js: заголовок вкладки и все элементы [data-ver] (экран входа, профиль, подвал) показывают одно и то же */
+function paintVersion() { try { document.title = 'ARCTIC BUSBAR AI v' + VERSION; document.querySelectorAll('[data-ver]').forEach(el => { el.textContent = 'v' + VERSION; }); } catch (e) { /* ok */ } }
 function init() {
-  Object.keys(DEFAULTS).forEach(applySetting); if (g.I18N) g.I18N.apply(document);
+  Object.keys(DEFAULTS).forEach(applySetting); applyPolar(true); paintVersion(); if (g.I18N) g.I18N.apply(document);
   DB().integrity(true).forEach(k => log({ sys: true, cat: 'SECURITY', k: 'ev.sec.tamper', p: { key: k }, node: k, old: '', nw: 'RESET' }));   // подмена, найденная ещё до загрузки Store
 }
 /* Store и его подсистемы заморожены, а сам window.Store — свойство без права записи/удаления: из консоли его не подменить */
 const API = Object.freeze({ VERSION, DEFAULTS, THR, TZ, KEY: Object.freeze(Object.assign({}, KEY)), get, set, settings: get, profile: () => profile, tzOffset, tzLabel, fmtClock, fmtDT, toInput, fromInput, palette, rgba,
   thr: Object.freeze({ all: () => Object.assign({}, thr), get: k => thr[k], set: thrSet, fmt: thrFmt, reset: () => { thr = thrDefaults(); save(KEY.thr, thr); emit('abai:thresholds', { key: '*', reset: true }); } }),
-  plugins: Object.freeze(plug), audit: Object.freeze(auditApi), layout: Object.freeze(layout), session: Session, sync: Sync, log, backup: Object.freeze(backup),
-  sensors: Object.freeze(detApi), cal: Object.freeze(calApi), init });
+  csv: (t, opt) => csvText(t, !(opt && opt.bom === false)), plugins: Object.freeze(plug), audit: Object.freeze(auditApi), layout: Object.freeze(layout), session: Session, sync: Sync, log, backup: Object.freeze(backup),
+  sensors: Object.freeze(detApi), cal: Object.freeze(calApi), polar: polarApi, mode: uiMode, init });
 try { Object.defineProperty(g, 'Store', { value: API, writable: false, configurable: false, enumerable: true }); } catch (e) { g.Store = API; }
 init();
 })(window);

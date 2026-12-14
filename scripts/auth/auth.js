@@ -1,56 +1,56 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/auth/auth.js  (UI-контроллер экрана входа #auth)
-   Часы UTC+7, переключатель 6 языков, меню [?] с автоподстановкой (ТОЛЬКО DEMO_MODE, собирается из demo-data.js и в боевом режиме в DOM не существует),
-   глазок, вход / выход, встряска при ошибке, «Доступ разрешён», восстановление пароля (1 запрос / 24 ч на аккаунт, точный таймер),
-   вход по QR / коду с телефона (abai:session-ok от qr-jury.js).
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/auth/auth.js  (UI-контроллер экрана входа #auth: вход, выход, восстановление сессии, индикатор связи)
+   Подключаемые части экрана входа: auth-recover.js (восстановление пароля), auth-demo.js (меню [?], только DEMO_MODE), qr-jury.js (вход по QR / коду).
+   Часы UTC+7, переключатель 6 языков, глазок, вход / выход, встряска при ошибке, «Доступ разрешён».
 
-   ЭТАП 3 — ZERO TRUST:
-   • Вход = «сервер» (UsersDB) проверяет пароль (PBKDF2) и выдаёт подписанный токен; Store.session.start(токен) создаёт иммутабельную сессию в памяти.
-     Права (CAN_*) читаются только из неё. Пароль после проверки стирается из поля.
-   • Сессия переживает F5 (токен в sessionStorage, проверяется подписью и сроком) и исчезает при закрытии вкладки.
-   • «Выйти» → Store.session.end(): стираются токен, все ключи abai.s.*, все зарегистрированные таймеры; затем экран входа.
-   • Срок сессии истёк или обнаружена подмена токена → принудительный выход с пояснением.
-   • Баг дрожи: окно входа больше не «гаснет» при неверном пароле: встряска идёт через Web Animations API и не трогает CSS-анимацию появления .card
-     (раньше при снятии класса .shake заново проигрывался cardIn с opacity:0 — окно уходило в темноту).
-   ЭТАП 4:
-   • «Выйти» стирает только токен и счётчик неудач (UsersDB.wipeSession): права RBAC и временные пароли живут в запечатанной «серверной БД», а не в sessionStorage.
-   • Настройки у каждой учётной записи свои (Store: abai.settings.<id>); на экране входа действует профиль гостя. Вход применяет профиль сотрудника, выход возвращает гостевой.
-   • Окно «Забыли пароль»: строка статуса последней заявки (ожидает / одобрена — обратитесь к администратору / отклонена), живое обновление между вкладками.
-   • Кнопка «Вход по QR» — только значок (aria-label / title). Клавиатура телефона: класс .kbd на <html> и --kb (watchViewport) — карточка входа сжимается без прокрутки.
-   События (window): abai:auth {type:'login'|'logout', user, via, ts, restored?}; via: password | jury-test | jury-code | jury-scan | jury-link | session-code | session-scan | session-link | restore.
-   Слушает abai:session-ok, abai:session, abai:lang, abai:pwdrequest / abai:pwdresolved / abai:pwdused / abai:pwdsync. Публичное API: window.AuthApp. */
+   ЭТАП 6 — СЕРВЕР:
+   • Режим работы выбирает net.js (Net.ready): 'remote' — вход проверяет сервер (пароль, QR, PIN), сессия — непрозрачный Bearer-токен во вкладке; 'local' — прежний режим
+     «мок-сервера» в браузере (файл, статический хостинг, тесты); 'down' — боевой режим, сервер не найден: вход закрыт, связь проверяется каждые 3 с.
+   • «Доступ разрешён» не показывает приложение, пока не загружено общее состояние аккаунта (настройки, уставки, плагины, журнал): за 1,4 с анимации сервер успевает ответить,
+     тема и язык аккаунта применяются плавно ещё на экране входа, а #app открывается уже с актуальными данными. Нет связи — открывается кэш вкладки, догонит опрос.
+   • Полоса состояния связи вверху — настоящая: «Синхронизация: адрес сервера» / «Локальный режим» / «Нет связи». Кнопки «Полярная ночь» здесь больше нет: ночь включается по датам (Store.polar).
+   • Сессию могут завершить с другого устройства (раздел «Устройства» профиля): вкладка получает событие и возвращается на экран входа с пояснением.
+   ЭТАП 4 (остаётся):
+   • «Выйти» стирает токен и счётчик неудач (UsersDB.wipeSession); настройки у каждой учётной записи свои, на экране входа действует профиль гостя.
+   • Клавиатура телефона: класс .kbd на <html> и --kb (watchViewport) — карточка входа сжимается без прокрутки.
+   События (window): abai:auth {type:'login'|'logout', user, via, ts, restored?}; via: password | jury-test | jury-code | jury-scan | jury-link | session-code | session-scan | session-link | restore;
+   abai:auth-close {by} — закрыть всплывающие части экрана входа (приходит при входе, выходе и открытии другой части).
+   Слушает abai:session-ok, abai:session, abai:net, abai:lang. Публичное API: window.AuthApp. */
 (function (g) {
 'use strict';
 const $ = id => document.getElementById(id), qa = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s)), B = document.body, H = document.documentElement;
-const DB = () => g.UsersDB, ST = () => g.Store, T = (k, p) => g.I18N.t(k, p), pad = n => String(n).padStart(2, '0');
-const DEMO = !!(g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true);
-const S = { user: null, t0: 0, busy: false, rcvTimer: 0, rcvNext: 0, via: '', lockTimer: 0 };
+const DB = () => g.UsersDB, ST = () => g.Store, NET = () => g.Net || null, T = (k, p) => g.I18N.t(k, p), pad = n => String(n).padStart(2, '0');
+const S = { user: null, t0: 0, busy: false, via: '', lockTimer: 0, blocked: false, started: false };
 const emit = (name, detail) => g.dispatchEvent(new CustomEvent(name, { detail }));
 const coarse = () => g.matchMedia('(pointer:coarse)').matches;
 const reduced = () => B.classList.contains('no-animations') || g.matchMedia('(prefers-reduced-motion:reduce)').matches;
+const remote = () => !!(NET() && NET().mode() === 'remote');
 
 /* ---------- часы экрана входа (внутренние часы #app ведёт app-shell.js) ---------- */
-const clock = off => { const d = new Date(Date.now() + off * 36e5); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()); };
-function tick() { const a = $('authClock'); if (a) { const st = ST(); a.textContent = st ? st.tzLabel() + ' ' + st.fmtClock() : 'UTC+7 ' + clock(7); a.setAttribute('datetime', new Date().toISOString()); } }
+function tick() { const a = $('authClock'); if (a) { const st = ST(); a.textContent = st.tzLabel() + ' ' + st.fmtClock(); a.setAttribute('datetime', new Date().toISOString()); } }
 (function loop() { tick(); setTimeout(loop, 1000 - Date.now() % 1000 + 5); })();                     // тик ровно на границе секунды
 
 /* ---------- переключатель языка (6 языков, мгновенно, без перезагрузки) ---------- */
 function renderLang() { const cur = g.I18N.get(); qa('#authLang [data-lang]').forEach(b => { const on = b.dataset.lang === cur; b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.classList.toggle('on', on); }); }
-/* «Полярная ночь 24/7»: тумблер в верхней полосе экрана входа дублирует настройку из #app (Store.settings.polar); фон реагирует на abai:settings */
-function initPolar() {
-  const b = $('authPolar'); if (!b) return;
-  const sync = () => b.setAttribute('aria-pressed', ST().get('polar') === true ? 'true' : 'false');
-  b.addEventListener('click', () => ST().set('polar', !ST().get('polar')));
-  g.addEventListener('abai:settings', e => { if (e.detail && e.detail.key === 'polar') sync(); }); sync();
-}
 function initLang() { qa('#authLang [data-lang]').forEach(b => b.addEventListener('click', () => ST().set('lang', b.dataset.lang))); renderLang(); }
+
+/* ---------- состояние связи с сервером (настоящее, не декорация) ---------- */
+function renderNet() {
+  const el = $('authNet'), tx = $('authNetT'); if (!el || !tx) return;
+  const n = NET(), mode = n ? n.mode() : 'local';
+  let s = 'local', key = 'net.local', p = null;
+  if (mode === 'remote') { s = n.online() ? 'ok' : 'warn'; key = n.online() ? 'net.remote' : 'net.offline'; p = { host: n.server() || '—' }; }
+  else if (mode === 'down') { s = 'err'; key = 'net.down.s'; }
+  el.dataset.s = s; tx.textContent = T(key, p);
+}
 
 /* ---------- ошибки / встряска ---------- */
 const SHAKE = [{ transform: 'translateX(0)' }, { transform: 'translateX(-14px) rotate(-.5deg)', offset: .1 }, { transform: 'translateX(11px) rotate(.4deg)', offset: .22 }, { transform: 'translateX(-8px)', offset: .34 },
   { transform: 'translateX(5px)', offset: .46 }, { transform: 'translateX(-3px)', offset: .58 }, { transform: 'translateX(1px)', offset: .72 }, { transform: 'translateX(0)' }];
+const shakeEl = (el, ms) => { if (el && el.animate && !reduced()) el.animate(SHAKE, { duration: ms || 620, easing: 'cubic-bezier(.36,.07,.19,.97)' }); };
 function shake() {
   const c = $('card'); if (!c) return;
   c.classList.add('shake', 'err');                                                                   // классы — только маркеры состояния: анимации на них нет
-  if (c.animate && !reduced()) c.animate(SHAKE, { duration: 620, easing: 'cubic-bezier(.36,.07,.19,.97)' });
+  shakeEl(c);
   clearTimeout(shake.t1); clearTimeout(shake.t2); shake.t1 = setTimeout(() => c.classList.remove('shake'), 700); shake.t2 = setTimeout(() => c.classList.remove('err'), 1500);
   if (g.FrostCanvas) g.FrostCanvas.pulse(1);
 }
@@ -76,15 +76,28 @@ function enter(view, via, restored) {
   if (!restored) { B.classList.add('entering'); setTimeout(() => B.classList.remove('entering'), 700); }
   emit('abai:auth', { type: 'login', user, via, ts: Date.now(), restored: !!restored });
 }
-/* res — ответ «сервера»: {ok, user, token}. restored=true: тихое восстановление после F5 (без анимации и без записи «вход» в журнал) */
+/* общее состояние аккаунта с сервера: настройки, уставки, плагины, журнал. Локальный режим — готово сразу. → Promise<boolean> (false: сервер отверг токен) */
+const openNet = () => (remote() ? NET().open().catch(() => true) : Promise.resolve(true));
+const endText = reason => (reason === 'expired' ? 'auth.sess.expired' : reason === 'tamper' ? 'auth.sess.tamper' : reason === 'srv' ? 'auth.srv.refused' : 'auth.sess.revoked');
+const endKind = reason => (reason === 'tamper' || reason === 'srv' ? 'err' : 'info');
+function backToLogin(reason) {
+  S.busy = false; $('grant').hidden = true; $('loginBtn').disabled = false; H.classList.remove('restoring');
+  if (reason) authMsg(T(endText(reason)), endKind(reason));
+}
+/* res — ответ «сервера»: {ok, user, token}. */
 function grant(res, via) {
-  if (S.user || S.busy || !res || !res.token) return false;
+  if (S.user || S.busy || S.blocked || !res || !res.token) return false;
   const view = ST().session.start(res.token);
   if (!view) { fail(T('auth.sess.tamper')); return false; }
-  S.busy = true;
-  if (g.QRJury) g.QRJury.toggle(false); closeRcv(true); closePop();
+  S.busy = true; emit('abai:auth-close', { by: 'grant' });
+  const ready = openNet();
   $('loginBtn').disabled = true; $('grantMsg').textContent = T('auth.grant', { cfg: profile(view.user) }); $('grant').hidden = false;
-  setTimeout(() => { if (!ST().session.active()) { S.busy = false; $('grant').hidden = true; $('loginBtn').disabled = false; return; } enter(view, via || 'password', false); }, 1400);
+  const done = new Promise(r => setTimeout(r, 1400));
+  Promise.all([ready, done]).then(([ok]) => {
+    if (!ok || !ST().session.active()) return backToLogin('revoked');
+    $('grantMsg').textContent = T('auth.grant', { cfg: profile(view.user) });                          // настройки аккаунта к этому моменту уже пришли с сервера
+    enter(view, via || 'password', false);
+  });
   return true;
 }
 function logout(reason) {
@@ -94,13 +107,14 @@ function logout(reason) {
   delete B.dataset.role; delete B.dataset.uid;
   B.classList.add('locked'); H.classList.remove('restoring'); $('loginPass').value = ''; $('loginPass').type = 'password'; $('eyeBtn').setAttribute('aria-pressed', 'false'); authMsg('');
   const c = $('card'); c.classList.remove('shake', 'err'); c.style.animation = 'none'; void c.offsetWidth; c.style.animation = '';
-  if (g.QRJury) g.QRJury.toggle(false); closeRcv(true); closePop();
+  emit('abai:auth-close', { by: 'logout' });
   emit('abai:auth', { type: 'logout', user: prev, reason: reason || 'logout', ts: Date.now() });
-  if (reason === 'expired') authMsg(T('auth.sess.expired'), 'info'); else if (reason === 'tamper') authMsg(T('auth.sess.tamper'), 'err');
+  if (reason && reason !== 'logout') authMsg(T(endText(reason)), endKind(reason));
   if (!coarse()) $('loginUser').focus();
 }
+
 $('loginForm').addEventListener('submit', async e => {
-  e.preventDefault(); if (S.busy) return;
+  e.preventDefault(); if (S.busy || S.blocked) return;
   const u = $('loginUser').value.trim(), p = $('loginPass').value;
   if (u && !p) { $('loginPass').focus(); return; }                                                   // Enter в логине → к паролю
   S.busy = true; $('loginBtn').disabled = true; $('loginBtn').classList.add('busy');
@@ -108,8 +122,10 @@ $('loginForm').addEventListener('submit', async e => {
   S.busy = false; $('loginBtn').disabled = false; $('loginBtn').classList.remove('busy');
   $('loginPass').value = '';                                                                          // пароль не остаётся в DOM ни при успехе, ни при ошибке
   if (r.ok) return grant(r, 'password');
-  if (r.reason === 'LOCKED') { shake(); return showLock(r.retryMs); }
+  if (r.reason === 'LOCKED' || r.reason === 'RATE') { shake(); return showLock(r.retryMs || 1000); }
   if (r.reason === 'NO_USER' || r.reason === 'BAD_PASS') return fail(T('auth.err.cred'), $('loginPass'));   // одно нейтральное сообщение: логины не перебираются
+  if (r.reason === 'NETWORK') return fail(T('auth.err.net'), null);
+  if (r.reason === 'DISABLED') return fail(T('auth.link.disabled'), null);
   if (r.reason === 'ERROR') return fail(T('auth.err.fail'), null);
   fail(T('auth.err.empty'), u ? $('loginPass') : $('loginUser'));
 });
@@ -117,45 +133,9 @@ $('loginForm').addEventListener('submit', async e => {
 $('loginPass').addEventListener('keyup', e => { const on = e.getModifierState && e.getModifierState('CapsLock'); const m = $('authMsg'); if (on) authMsg(T('auth.caps'), 'info'); else if (m.classList.contains('info')) authMsg(''); });
 $('eyeBtn').addEventListener('click', () => { const i = $('loginPass'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('eyeBtn').setAttribute('aria-pressed', show); i.focus(); });
 
-/* ---------- меню [?]: только DEMO_MODE; в боевом режиме элементов в DOM нет вообще ---------- */
-let pop = null, hb = null;
-function closePop(focus) { if (!pop || pop.hidden) return; pop.hidden = true; hb.setAttribute('aria-expanded', 'false'); if (focus) hb.focus(); }
-function openPop() { pop.hidden = false; hb.setAttribute('aria-expanded', 'true'); const f = qa('.acct', pop)[0]; if (f && !coarse()) f.focus(); }
-function buildDemo() {
-  const A = g.ABAI_DEMO; if (!DEMO || !A || !A.accounts) return;
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  hb = document.createElement('button'); hb.type = 'button'; hb.className = 'help'; hb.id = 'helpBtn'; hb.textContent = '?';
-  hb.setAttribute('aria-haspopup', 'menu'); hb.setAttribute('aria-expanded', 'false'); hb.setAttribute('aria-controls', 'acctPop'); hb.setAttribute('data-i18n-title', 'auth.help'); hb.setAttribute('data-i18n-aria', 'auth.help');
-  pop = document.createElement('div'); pop.className = 'pop'; pop.id = 'acctPop'; pop.setAttribute('role', 'menu'); pop.setAttribute('data-i18n-aria', 'auth.help'); pop.hidden = true;
-  pop.innerHTML = '<div class="pop-h"><span data-i18n="auth.pop.h1">Тестовые аккаунты</span><span data-i18n="auth.pop.h2">клик = автоподстановка</span></div>' + A.accounts.map(a =>
-    '<button type="button" class="acct" role="menuitem" data-u="' + esc(a.login) + '" data-p="' + esc(a.pass) + '"><b><span data-i18n="role.' + a.role + '"></span><small>' + esc(a.badge) + '</small></b><span>' + esc(a.login) + ' · ' + esc(a.id) + ' · ' +
-    (a.role === 'jury' ? '<span data-i18n="name.jury"></span>' : esc(a.fio)) + '</span><i>' + esc(a.pass) + '</i></button>').join('');
-  const card = $('card'); card.appendChild(hb); card.appendChild(pop);
-  hb.addEventListener('click', e => { e.stopPropagation(); pop.hidden ? openPop() : closePop(); });
-  pop.addEventListener('click', e => {
-    const a = e.target.closest('.acct'); if (!a) return;
-    $('loginUser').value = a.dataset.u; $('loginPass').value = a.dataset.p; authMsg(''); closePop(); $('loginBtn').focus();
-  });
-  pop.addEventListener('keydown', e => {
-    const items = qa('.acct', pop), i = items.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); } else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-  });
-  document.addEventListener('click', e => { if (!pop.hidden && !pop.contains(e.target) && e.target !== hb) closePop(); });
-  g.I18N.apply(card);
-}
-function initMode() {
-  buildDemo();
-  /* ЭТАП 4: кнопка QR — только значок (компактное стекло 40×40 / 42×42): подписи-текста нет, смысл дают aria-label и title; в DEMO_MODE и в боевом режиме они разные */
-  const qb = $('qrBtn'); if (qb) { const t = DEMO ? 'auth.qr.t' : 'auth.qr2.t'; qb.setAttribute('data-i18n-title', t); qb.setAttribute('data-i18n-aria', t); }
-  const en = qa('#drawer .tp-phone > .dim')[0]; if (en) en.setAttribute('data-i18n', DEMO ? 'qr.enter' : 'qr.pin');             // DEMO: код с экрана ПК; боевой режим: личный PIN из профиля
-  B.dataset.mode = DEMO ? 'demo' : 'prod';
-  g.I18N.apply($('card')); g.I18N.apply($('drawer'));
-}
-
 /* ---------- экранная клавиатура телефона ----------
-   Окно входа должно оставаться целиком видимым: когда видимая область (visualViewport) низкая, на <html> ставится класс .kbd (стили сжимают отступы
-   .brand-row / .pane / .foot), при совсем низкой — .kbd-tight; --kb — высота клавиатуры для нижней шторки QR. То же делает @media (max-height:560px).
-   Поле пароля и «Войти в систему» после сжатия помещаются без прокрутки; сфокусированное поле при необходимости подводится в видимую часть. */
+   Окно входа должно оставаться целиком видимым: когда видимая область (visualViewport) низкая, на <html> ставится класс .kbd (стили сжимают отступы),
+   при совсем низкой — .kbd-tight; --kb — высота клавиатуры для нижней шторки QR. То же делает @media (max-height:560px). */
 function watchViewport() {
   const vv = g.visualViewport; let raf = 0;
   const apply = () => {
@@ -168,94 +148,42 @@ function watchViewport() {
   g.addEventListener('resize', sched); g.addEventListener('orientationchange', sched); apply();
 }
 
-/* ---------- восстановление пароля ---------- */
-const rcv = $('rcvModal');
-function trap(e, root) {
-  if (e.key !== 'Tab') return; const f = qa('button:not([disabled]),input,a[href]', root).filter(x => x.offsetParent !== null); if (!f.length) return;
-  if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-}
-function rcvMsg(text, kind) { const m = $('rcvMsg'); m.textContent = text || ''; m.className = 'msg ' + (kind || 'err'); m.hidden = !text; }
-/* ЭТАП 4: статус ПОСЛЕДНЕЙ заявки сотрудника — при открытии окна, при вводе, при изменении «серверной БД» из другой вкладки (администратор одобрил / отклонил),
-   при смене языка и при возврате на вкладку. Тексты: «Ожидает рассмотрения администратором» / «Одобрена — обратитесь к администратору за временным паролем» / «Отклонена»;
-   если сотрудник уже вошёл с выданным временным паролем — «использован». Заявок нет или сотрудник не найден — строка скрыта. */
-const RCV_ST = { PENDING: ['pending', 'info'], APPROVED: ['approved', 'ok'], REJECTED: ['rejected', 'err'] };
-function rcvStatus() {
-  const el = $('rcvStat'); if (!el) return; const q = $('rcvUser').value.trim(), r = q ? DB().requestStatus(q) : null, k = r && r.ok ? RCV_ST[r.status] : null;
-  if (!k) { el.hidden = true; el.textContent = ''; delete el.dataset.st; return; }
-  const key = r.status === 'APPROVED' && r.used ? 'used' : k[0], text = T('rcv.st.' + key);
-  el.dataset.st = key; el.className = 'msg ' + (key === 'used' ? 'info' : k[1]); if (el.textContent !== text) el.textContent = text; el.hidden = false;
-}
-function stopRcvTimer() { clearInterval(S.rcvTimer); S.rcvTimer = 0; }
-function openRcv() {
-  closePop(); if (g.QRJury) g.QRJury.toggle(false);
-  const hit = DB().find($('loginUser').value); $('rcvUser').value = hit ? hit.login : $('loginUser').value.trim();
-  rcvMsg(''); $('rcvLimit').hidden = true; $('rcvSent').hidden = true; stopRcvTimer(); $('rcvSend').disabled = false; rcvStatus();
-  rcv.hidden = false; if ('inert' in $('stage')) $('stage').inert = true; setTimeout(() => $('rcvUser').focus(), 40);
-}
-function closeRcv(silent) { if (rcv.hidden) return; rcv.hidden = true; stopRcvTimer(); if ('inert' in $('stage')) $('stage').inert = false; if (!silent) $('rcvLink').focus(); }
-function showLimit(r) {
-  $('rcvLimit').hidden = false; S.rcvNext = r.nextAt; S.rcvFio = r.fio; const span = $('rcvLimit').querySelector('span');
-  span.textContent = T('rcv.limit', { fio: r.fio });
-  const upd = () => {
-    const left = Math.max(0, S.rcvNext - Date.now()); $('rcvTimer').textContent = DB().formatClock(left); $('rcvBar').style.transform = 'scaleX(' + (left / DB().RESET_LIMIT_MS).toFixed(5) + ')';
-    if (left <= 0) { stopRcvTimer(); $('rcvLimit').hidden = true; rcvMsg(T('rcv.unlocked'), 'ok'); }
-  };
-  stopRcvTimer(); upd(); S.rcvTimer = setInterval(upd, 1000);
-}
-function showSent(r) {
-  rcvMsg(''); $('sentTo').textContent = r.to; $('sentSubj').textContent = r.subject; $('sentBody').textContent = r.body; $('sentMailto').href = r.mailto;     // письмо администратору предприятия остаётся на русском
-  $('rcvReq').textContent = T('rcv.req', { id: r.request.id }); $('rcvSent').hidden = false; $('rcvLimit').hidden = true; stopRcvTimer(); rcvStatus();
-}
-$('rcvLink').addEventListener('click', openRcv);
-$('rcvUser').addEventListener('input', () => { rcvStatus(); const m = $('rcvMsg'); if (!m.hidden) rcvMsg(''); });
-$('rcvClose').addEventListener('click', () => closeRcv()); $('rcvBack').addEventListener('click', () => closeRcv());
-rcv.addEventListener('mousedown', e => { if (e.target === rcv) closeRcv(); });
-rcv.addEventListener('keydown', e => trap(e, rcv));
-$('rcvForm').addEventListener('submit', e => {
-  e.preventDefault(); const q = $('rcvUser').value.trim();
-  if (!q) { rcvMsg(T('rcv.err.empty'), 'err'); $('rcvUser').focus(); return; }
-  const r = DB().requestReset(q);
-  if (r.ok) return showSent(r);
-  if (r.reason === 'LIMIT') { rcvMsg(''); return showLimit(r); }
-  $('rcvLimit').hidden = true; rcvMsg(T('auth.err.nouser'), 'err'); const m = rcv.querySelector('.modal'); if (m.animate && !reduced()) m.animate(SHAKE, { duration: 620, easing: 'cubic-bezier(.36,.07,.19,.97)' });
-});
-$('sentCopy').addEventListener('click', () => {
-  const txt = T('rcv.to') + ': ' + $('sentTo').textContent + '\n' + T('rcv.subj') + ': ' + $('sentSubj').textContent + '\n\n' + $('sentBody').textContent, b = $('sentCopy').querySelector('span');
-  const done = ok => { const o = b.textContent; b.textContent = T(ok ? 'rcv.copied' : 'rcv.copyfail'); setTimeout(() => { b.textContent = o; }, 1400); };
-  try { navigator.clipboard.writeText(txt).then(() => done(true), () => done(false)); } catch (e) { done(false); }
-});
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!rcv.hidden) closeRcv(); else closePop(true); });
-
-/* ---------- вход по QR / коду с телефона (qr-jury.js) и события сессии ---------- */
+/* ---------- события ---------- */
 g.addEventListener('abai:session-ok', e => { const d = e.detail || {}; if (d.user && d.token) grant({ user: d.user, token: d.token }, (d.kind === 'jury' ? 'jury-' : 'session-') + (d.via || 'code')); });
 g.addEventListener('abai:jury-fail', () => shake());
 g.addEventListener('abai:session', e => { const d = e.detail || {}; if (d.state === 'end' && S.user && d.reason !== 'logout') logout(d.reason); });
-g.addEventListener('abai:lang', () => {
-  renderLang(); const m = $('authMsg'); if (m && !m.hidden && m.classList.contains('info') && !S.user) authMsg(T('auth.caps'), 'info');
-  if (S.rcvTimer && !$('rcvLimit').hidden && S.rcvFio) $('rcvLimit').querySelector('span').textContent = T('rcv.limit', { fio: S.rcvFio });
-  if (!rcv.hidden) rcvStatus();
-});
-/* «серверная БД» изменилась в другой вкладке (администратор одобрил / отклонил заявку, сотрудник вошёл с временным паролем) или вкладку снова показали: статус заявки перечитывается */
-g.addEventListener('abai:pwdsync', () => { if (!rcv.hidden) rcvStatus(); });
-g.addEventListener('abai:pwdused', () => { if (!rcv.hidden) rcvStatus(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !rcv.hidden) rcvStatus(); });
+g.addEventListener('abai:lang', () => { renderLang(); renderNet(); const m = $('authMsg'); if (m && !m.hidden && m.classList.contains('info') && !S.user && !S.blocked && !m.dataset.lock) authMsg(T('auth.caps'), 'info'); });
+g.addEventListener('abai:net', e => { renderNet(); if (e.detail && e.detail.state === 'ready' && e.detail.mode === 'remote' && S.blocked) { S.blocked = false; S.started = false; start(); } });
 
 /* ---------- публичное API ---------- */
-g.AuthApp = Object.freeze({ user: () => S.user, isAuthed: () => !!S.user, since: () => S.t0, via: () => S.via, logout, login: grant, shake, profile, clock, demo: DEMO });
+g.AuthApp = Object.freeze({ user: () => S.user, isAuthed: () => !!S.user, since: () => S.t0, via: () => S.via, logout, login: grant, shake, shakeEl, msg: authMsg, profile, demo: () => !!(DB() && DB().DEMO) });
 
 /* ---------- старт ---------- */
 const LINK_ERR = { LEGACY: 'auth.link.legacy', EXPIRED: 'auth.link.expired', NOT_YET: 'auth.link.expired', USED: 'auth.link.used', DISABLED: 'auth.link.disabled' };
-function start() {
-  initMode(); initLang(); initPolar(); watchViewport();
-  const r = g.QRJury && g.QRJury.consumeUrlAuth();                                                    // токен из #-части читается и сразу стирается из адресной строки
+function lock(on) {                                                                                   // боевой режим без сервера: вход закрыт, пока сервер не появится
+  S.blocked = on; $('loginBtn').disabled = on; ['loginUser', 'loginPass', 'qrBtn', 'rcvLink'].forEach(id => { const el = $(id); if (el) el.disabled = on; });
+  B.dataset.net = on ? 'down' : '';
+}
+async function start() {
+  if (S.started && !S.blocked) return; S.started = true;
+  const mode = (await (NET() ? NET().ready : Promise.resolve({ mode: 'local' }))).mode; renderNet();
+  if (mode === 'down') { lock(true); H.classList.remove('restoring'); authMsg(T('net.down'), 'err'); return; }
+  lock(false); authMsg(''); B.dataset.mode = DB().DEMO ? 'demo' : 'prod';                            // признак режима (его читают тесты и стили): demo — показ, prod — боевой
+  emit('abai:auth-ready', { mode });
+  const r = g.QRJury && await g.QRJury.consumeUrlAuth();                                              // токен из #-части читается и сразу стирается из адресной строки
   if (r && !r.bad) { H.classList.remove('restoring'); if (!coarse()) $('loginUser').focus(); grant(r, (r.kind === 'jury' ? 'jury-' : 'session-') + 'link'); return; }
-  const v = !r && ST().session.restore();                                                             // F5: проверенный токен из sessionStorage → тихий вход
-  if (v) { enter(v, VIA[v.via] || 'password', true); return; }
+  const v = !r && ST().session.restore();                                                             // F5: токен вкладки подтверждён сервером → тихий вход
+  if (v) {
+    const ok = await openNet();
+    if (ok && ST().session.active()) { enter(v, VIA[v.via] || 'password', true); return; }
+    backToLogin('revoked'); return;
+  }
   H.classList.remove('restoring');
   if (!coarse()) $('loginUser').focus();
-  const rej = !r && ST().session.rejected();                                                          // токен в sessionStorage был, но подделан / просрочен: объясняем, почему экран входа
-  if (rej) authMsg(T(rej === 'expired' ? 'auth.sess.expired' : 'auth.sess.tamper'), rej === 'expired' ? 'info' : 'err');
-  if (r && r.bad) { authMsg(T(LINK_ERR[r.reason] || 'auth.link.bad'), 'err'); if (g.QRJury) setTimeout(() => { g.QRJury.toggle(true); g.QRJury.setTab('phone'); }, 600); }
+  const nrej = NET() ? NET().lastReject() : '', rej = !r && (ST().session.rejected() || nrej);       // токен был, но подделан / просрочен / отозван (или адрес сервера из ссылки не подтверждён): объясняем, почему экран входа
+  if (rej) authMsg(T(endText(rej)), endKind(rej));
+  if (r && r.bad) { authMsg(T(nrej === 'srv' ? 'auth.srv.refused' : (LINK_ERR[r.reason] || 'auth.link.bad')), 'err'); if (g.QRJury) setTimeout(() => { g.QRJury.toggle(true); g.QRJury.setTab('phone'); }, 600); }
 }
-document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start) : start();
+function boot() { initLang(); watchViewport(); renderNet(); start(); }
+document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', boot) : boot();
 })(window);

@@ -1,5 +1,5 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: styles/app/modals-profile-set.css
-   Плавающие окна #app: «Профиль сотрудника» (3 вкладки), «Настройки» в стиле Obsidian Settings (категории слева, карточки справа),
+/* ARCTIC BUSBAR AI v2.5.0-prod: styles/app/modals-profile-set.css
+   Плавающие окна #app: «Настройки» в стиле Obsidian Settings (категории слева, карточки справа),
    калибровка уставки, редактор плагина, отчёт для Claude, стеклянные тосты. На телефоне Профиль и Настройки открываются на весь экран. */
 
 /* ---------- окно ---------- */
@@ -24,12 +24,11 @@
 .wnd-pane.on{display:block;animation:a-rise var(--dur) var(--ease) both}
 .wnd-foot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--border);flex:none}
 
-/* ---------- Профиль: вкладка 1 ---------- */
+/* ---------- Профиль: карточки (разметка окна и новые разделы — в profile.css) ---------- */
 .pf-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 .pf-card{display:grid;gap:16px;align-content:start;padding:20px}
 .pf-card>h3{font-size:13px;font-weight:600}
 .pf-card>h3+p{margin-top:-10px;font-size:12px;line-height:1.5;color:var(--muted-foreground)}
-.pf-id{display:flex;align-items:center;gap:16px}
 .pf-ava{position:relative;display:grid;place-items:center;flex:none;width:72px;height:72px;border-radius:50%;background:linear-gradient(160deg,var(--acc-soft-2),var(--acc-soft));border:1px solid var(--acc-line);font:600 24px/1 var(--font-mono);letter-spacing:.02em}
 .pf-ava .presence{width:14px;height:14px;right:2px;bottom:2px}
 .pf-who{display:grid;gap:5px;min-width:0}
@@ -38,7 +37,6 @@
 .pf-cfg{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--accent-bg);font:12px/1.4 var(--font-mono);min-width:0}
 .pf-cfg #cfgString{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--foreground)}
 .pf-cfg-l{display:grid;gap:6px}
-.pf-mine{display:grid;gap:6px}
 .pf-perms{display:grid;margin:0;padding:0;list-style:none;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
 .pf-perms li{display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 12px;font-size:12px;color:var(--muted-foreground)}
 .pf-perms li+li{border-top:1px solid var(--border)}
@@ -58,8 +56,6 @@
 .pf-tmeta{display:flex;justify-content:center;gap:14px;font-size:12px;color:var(--muted-foreground)}
 .pf-link{display:flex;align-items:center;gap:6px;width:100%;padding:4px 4px 4px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--accent-bg);font:11.5px/1.4 var(--font-mono);color:var(--muted-foreground);text-align:left}
 .pf-link span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pf-out{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}
-.pf-out p{font-size:12px;color:var(--muted-foreground);line-height:1.45}
 
 /* ---------- Профиль: RBAC ---------- */
 .rbm{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,92px);padding:0;overflow:hidden}
@@ -72,7 +68,7 @@
 .rbm .rr>div.p b{font:600 12.5px/1.3 var(--font-mono);letter-spacing:-.01em;overflow-wrap:anywhere}
 .rbm .rr>div.p span{font-size:12px;line-height:1.45;color:var(--muted-foreground)}
 .rbm .rr>div.c{justify-content:center}
-.rbm .rr>div.c .lock{color:var(--subtle)}
+.rbm .rr>div.c .lock,.rbm .rr>div.c .na{color:var(--subtle)}
 .rbm .who{display:none}
 .rb-note{display:flex;gap:10px;align-items:flex-start;margin-top:14px;padding:12px 14px;border-radius:var(--radius);background:var(--accent-bg);font-size:12px;line-height:1.5;color:var(--muted-foreground)}
 .rb-note .ico{margin-top:2px;color:var(--subtle)}
@@ -173,8 +169,7 @@ body:has(#insp.open) #toasts{right:calc(16px + 320px + 16px);transition:right 26
   .wnd-head{padding:12px 10px 12px 16px}
   .pf-grid{grid-template-columns:1fr}
   .pf-card{padding:16px}
-  .pf-out{flex-direction:column;align-items:stretch}
-  /* RBAC → стек-карточки: одно право = одна карточка, внутри — строки «сотрудник → переключатель», без горизонтальной прокрутки */
+    /* RBAC → стек-карточки: одно право = одна карточка, внутри — строки «сотрудник → переключатель», без горизонтальной прокрутки */
   .rbm.surf{grid-template-columns:minmax(0,1fr);gap:10px;background:none;border:0;box-shadow:none;border-radius:0;overflow:visible}
   .rbm .rr.rh{display:none}
   .rbm .rr{display:grid;grid-template-columns:minmax(0,1fr);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-card);overflow:hidden}

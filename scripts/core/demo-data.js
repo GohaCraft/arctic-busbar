@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/core/demo-data.js  (ДЕМО-ДАННЫЕ ДЛЯ ЖЮРИ, БЕЗ UI)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/core/demo-data.js  (ДЕМО-ДАННЫЕ ДЛЯ ЖЮРИ, БЕЗ UI)
    Единственное место, где лежат открытые демо-пароли для меню [?] на экране входа. В users-db.js паролей нет — только PBKDF2-хеши.
 
    Fail-safe: если window.ABAI_CONFIG.DEMO_MODE !== true, файл не определяет НИЧЕГО (window.ABAI_DEMO остаётся undefined),

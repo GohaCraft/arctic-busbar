@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: tests/e2e-stage1.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: tests/e2e-stage1.js
    Основной интерактивный набор ЭТАПА 1 (адаптирован под этапы 2 и 3): часы, [?], глазок, ошибки (нейтральное сообщение), 3 входа, выход, восстановление 24 ч, QR-панель, PIN-ячейки, вход по подписанному токену (#abai-qr=…), мобильный, reduced-motion.
    Запуск (из корня проекта):
      python3 -m http.server 8765 --bind 127.0.0.1 &            # сервер статики
@@ -12,8 +12,12 @@ let pass = 0, fail = 0; const fails = [];
 const ok = (cond, name, extra) => { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; fails.push(name + (extra ? ' :: ' + extra : '')); console.log('  ✗ ' + name + (extra ? '  →  ' + extra : '')); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* этап 6: аккаунт жюри при первом входе видит обучающий тур «1 взгляда» (окно поверх экрана). Старые наборы проверяют другое, поэтому «нажимают» пропуск сами; сам тур проверяет tests/e2e-stage6.js */
+const SKIP_TOUR = () => { const go = () => new MutationObserver(() => { const b = document.querySelector('.tour [data-t=skip]'); if (b) b.click(); }).observe(document.documentElement, { childList: true, subtree: true }); if (document.documentElement) go(); else document.addEventListener('DOMContentLoaded', go); };
 async function fresh(browser, opts = {}) {
   const ctx = await browser.newContext(Object.assign({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, opts));
+  await ctx.addInitScript(() => { window.ABAI_CONFIG = Object.assign({}, window.ABAI_CONFIG || {}, { API_BASE: 'none' }); });   // статический тест-сервер без API: без лишней пробы /api/v1/health (404 в консоли)
+  await ctx.addInitScript(SKIP_TOUR);
   const page = await ctx.newPage(); const logs = [];
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', e => logs.push('PAGEERROR: ' + e.message));

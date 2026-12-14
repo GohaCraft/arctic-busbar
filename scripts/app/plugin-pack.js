@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/plugin-pack.js  (ЭТАП 3: «загрузка директории» плагина)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/plugin-pack.js  (ЭТАП 3: «загрузка директории» плагина)
    Плагин — это папка: manifest.json + точка входа (worker.js для JavaScript, worker.py для Python) + любые вспомогательные текстовые файлы.
    Модуль ничего не исполняет: он (1) читает папку из <input webkitdirectory> или из перетаскивания, (2) проверяет manifest и лимиты теми же правилами,
    что и Store.plugins.add, (3) ищет в коде обращения к запрещённым API и (4) отдаёт готовые шаблоны.  Дальше: Store.plugins.add({files}).

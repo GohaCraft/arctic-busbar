@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/pinn-trainer.js  (ЭТАП 5: обучение PINN на архиве и краш-тесты, БЕЗ DOM)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/pinn-trainer.js  (ЭТАП 5: обучение PINN на архиве и краш-тесты, БЕЗ DOM)
    PINNTrainer — логика модуля «Обучение PINN и краш-тесты» (интерфейс — trainer-ui.js). Две части:
    (А) ОБУЧЕНИЕ: берёт архив наблюдений (T, T_возд, I, v, R_пер + метки аварий), по шагам калибрует физическое ядро PINN.core и сохраняет коэффициенты в Store.cal (сразу общие для всех вкладок).
    (Б) КРАШ-ТЕСТЫ: шесть испытаний в ПЕСОЧНИЦЕ (чистое ядро + изолированный приёмник HardwareLink.createRx): живой стенд, его плагины и состояние подстанции не затрагиваются.
@@ -37,7 +37,7 @@
         буфер ограничен, ни один аварийный пакет не потерян; затем 3 с перегрузки ×2 — приёмник сбрасывает лишнее и не копит память.
    ЧЕСТНО: модель блэкаута не учитывает падение ёмкости LTO на морозе; шторм выше 50 пакетов/с приёмник режет без приоритета аварийных пакетов (лимит задокументирован); «точность» №4 — доля времени с запитанным контроллером.
    Журнал: CRASH_TEST / ev.pinn.crashtest — p {id, name, dt, react, ru, acc, res}, nw 'PASS' | 'FAIL'; результаты после перезагрузки страницы восстанавливаются из журнала (crash.fromAudit).
-   API: window.PINNTrainer = { REF, R_WARN, REL, rng, genArchive, archiveCsv, referenceCsv, parseArchive, episodes, summary, classify, evaluate, calibrate, train, resetCal, loadReference, loadText, clear, archive, last, busy, fmtPct, crash } */
+   API: window.PINNTrainer = { REF, R_WARN, REL, rng, genArchive, archiveCsv, referenceCsv, referenceXlsx, parseArchive, episodes, summary, classify, evaluate, calibrate, train, resetCal, loadReference, loadText, clear, archive, last, busy, fmtPct, crash } */
 (function (g) {
 'use strict';
 const PN = () => g.PINN, K = () => g.PINN.core, ST = () => g.Store, HW = () => g.HardwareLink || null;
@@ -139,63 +139,11 @@ function genArchive(opts) {
 }
 
 /* ======================= ЭКСПОРТ / РАЗБОР ФАЙЛА ======================= */
-function archiveCsv(a) {
-  const out = ['ts,T,Ta,I,v,R_per,label'];
-  for (let i = 0; i < a.n; i++) out.push(new Date(a.ts[i]).toISOString() + ',' + a.T[i].toFixed(2) + ',' + a.Ta[i].toFixed(2) + ',' + a.I[i].toFixed(1) + ',' + a.v[i].toFixed(2) + ',' + a.R[i].toFixed(2) + ',' + (a.y ? a.y[i] : ''));
-  return out.join('\n') + '\n';
-}
-const referenceCsv = () => (DEMO() ? archiveCsv(genArchive()) : null);                                         // выгрузка синтетического архива — только DEMO_MODE
-const SYN = {
-  ts: ['ts', 'time', 'timestamp', 'date', 'datetime', 'dt'], T: ['t', 'temp', 'temperature', 't_ir', 'tj', 't_joint', 'tir'], Ta: ['ta', 't_a', 't_air', 'tair', 'tamb', 't_amb', 'ambient', 't_ambient'],
-  I: ['i', 'i_a', 'current', 'cur', 'amps', 'ia'], v: ['v', 'wind', 'ws', 'wind_ms', 'wind_speed', 'windspeed'], R: ['r', 'r_per', 'r_пер', 'rper', 'rk', 'r_k', 'r_contact', 'resistance', 'r_uohm', 'ruohm'],
-  y: ['label', 'class', 'y', 'accident', 'event', 'авария', 'метка']
-};
-const hnorm = s => String(s).replace(/^﻿/, '').trim().replace(/\s*[\[(].*[\])]\s*$/, '').toLowerCase().replace(/[\s.\-]+/g, '_');
-const LAB = { normal: 0, ok: 0, none: 0, norm: 0, blizzard: 1, storm: 1, spike: 1, spoof: 1, false: 1, relaxation: 2, relax: 2, bolt: 2, loose: 2, clog: 3, clogged: 3, snow: 3, optics: 3, blind: 3 };
-const RNG = { T: [-90, 500], Ta: [-90, 90], I: [0, 50000], v: [0, 100], R: [0.01, 10000] };
-function parseArchive(text, name) {
-  if (typeof text !== 'string' || !text.trim()) return { ok: false, reason: 'EMPTY' };
-  if (text.length > 12e6) return { ok: false, reason: 'TOO_BIG' };
-  const t0 = text.replace(/^﻿/, '').trimStart(); let heads = null, rows = [];
-  try {
-    if (t0.charAt(0) === '[' || t0.charAt(0) === '{') {
-      const j = JSON.parse(t0), col = j && !Array.isArray(j) && typeof j === 'object' ? j : null;
-      let arr = Array.isArray(j) ? j : (col && (col.rows || col.data || col.records)) || null;
-      if (!arr && col) { const ks = Object.keys(col).filter(k => Array.isArray(col[k])); if (ks.length) { const n = Math.min.apply(null, ks.map(k => col[k].length)); arr = []; for (let i = 0; i < n; i++) { const o = {}; ks.forEach(k => { o[k] = col[k][i]; }); arr.push(o); } } }
-      if (!Array.isArray(arr) || !arr.length || typeof arr[0] !== 'object' || arr[0] === null) return { ok: false, reason: 'FORMAT' };
-      heads = Object.keys(arr[0]); rows = arr.map(o => heads.map(h => (o && typeof o === 'object' ? o[h] : undefined)));
-    } else {
-      const lines = t0.split(/\r?\n/).filter(l => l.trim() && l.trim().charAt(0) !== '#'); if (lines.length < 2) return { ok: false, reason: 'FORMAT' };
-      const cnt = d => lines[0].split(d).length, delim = [',', ';', '\t'].reduce((b, d) => (cnt(d) > cnt(b) ? d : b), ',');
-      const sp = l => l.split(delim).map(c => c.trim().replace(/^"|"$/g, ''));
-      heads = sp(lines[0]); rows = lines.slice(1).map(l => { const c = sp(l); return delim !== ',' ? c.map(x => (/^-?\d+,\d+$/.test(x) ? x.replace(',', '.') : x)) : c; });
-    }
-  } catch (e) { return { ok: false, reason: 'FORMAT' }; }
-  const idx = {}, hn = heads.map(hnorm);
-  Object.keys(SYN).forEach(k => { const j = hn.findIndex(h => SYN[k].indexOf(h) >= 0); if (j >= 0) idx[k] = j; });
-  const missing = ['T', 'Ta', 'I', 'R'].filter(k => idx[k] === undefined);
-  if (missing.length) return { ok: false, reason: 'COLUMNS', missing };
-  const n0 = rows.length, T = [], Ta = [], I = [], v = [], R = [], y = [], ts = []; let bad = 0; const hasY = idx.y !== undefined, hasT = idx.ts !== undefined;
-  for (let r = 0; r < n0; r++) {
-    const row = rows[r], num = k => (idx[k] === undefined ? NaN : (typeof row[idx[k]] === 'number' ? row[idx[k]] : parseFloat(String(row[idx[k]]).replace(',', '.'))));
-    const a = num('T'), b = num('Ta'), c = num('I'), d = idx.v === undefined ? 0 : num('v'), e = num('R');
-    const okv = (x, k) => isFinite(x) && x >= RNG[k][0] && x <= RNG[k][1];
-    let lab = 0;
-    if (hasY) { const raw = row[idx.y]; const n = typeof raw === 'number' ? raw : (String(raw == null ? '' : raw).trim() === '' ? 0 : (isFinite(+raw) ? +raw : LAB[String(raw).trim().toLowerCase()])); if (!(n === 0 || n === 1 || n === 2 || n === 3)) { bad++; continue; } lab = n; }
-    if (!okv(a, 'T') || !okv(b, 'Ta') || !okv(c, 'I') || !okv(d, 'v') || !okv(e, 'R')) { bad++; continue; }
-    let tm = r * 3600e3;
-    if (hasT) { const raw = row[idx.ts], n = typeof raw === 'number' ? raw : (/^-?\d+(\.\d+)?$/.test(String(raw).trim()) ? +raw : Date.parse(String(raw))); if (!isFinite(n)) { bad++; continue; } tm = n < 1e11 ? n * 1000 : n; }
-    T.push(a); Ta.push(b); I.push(c); v.push(d); R.push(e); y.push(lab); ts.push(tm);
-  }
-  const n = T.length;
-  if (n < 200) return { ok: false, reason: 'TOO_FEW', rows: n, bad };
-  if (bad / n0 > 0.2) return { ok: false, reason: 'TOO_MANY_BAD', rows: n, bad };
-  let ord = null; for (let i = 1; i < n; i++) if (ts[i] < ts[i - 1]) { ord = Array.from({ length: n }, (_, k) => k).sort((p, q) => ts[p] - ts[q]); break; }
-  const pick = (a, Cls) => { const o = new Cls(n); for (let i = 0; i < n; i++) o[i] = a[ord ? ord[i] : i]; return o; };
-  const arch = { n, ts: pick(ts, Float64Array), T: pick(T, Float64Array), Ta: pick(Ta, Float64Array), I: pick(I, Float64Array), v: pick(v, Float64Array), R: pick(R, Float64Array), y: hasY ? pick(y, Uint8Array) : null,
-    meta: { name: String(name || 'archive').slice(0, 60), src: 'file', synthetic: false, hasWind: idx.v !== undefined, hasTime: hasT } };
-  return { ok: true, arch, bad };
-}
+/* форматы файлов (csv / csv для Excel / xlsx / разбор) — в archive-io.js; здесь только тонкие обёртки и выгрузка синтетического архива (только DEMO_MODE) */
+const IO = () => g.ArchiveIO;
+const archiveCsv = a => IO().csv(a), parseArchive = (text, name) => IO().parse(text, name);
+const referenceCsv = flavour => (DEMO() ? (flavour === 'excel' ? IO().csvExcel(genArchive()) : IO().csv(genArchive())) : null);
+const referenceXlsx = () => (DEMO() ? IO().xlsx(genArchive()) : Promise.resolve(null));
 
 /* ======================= АВАРИИ, КЛАССИФИКАТОР, ТОЧНОСТЬ ======================= */
 function episodes(a, upTo) {                                                                                  // upTo — считать только первые upTo записей (живой счётчик «разобрано аварий» во время чтения архива)
@@ -618,6 +566,6 @@ const CT = (() => {
   return Object.freeze({ IDS, run, runAll, summaryOf, fromAudit, results: () => Object.assign({}, results), clear: () => { Object.keys(results).forEach(k => { delete results[k]; }); }, config: cfg, dur });
 })();
 
-g.PINNTrainer = Object.freeze({ REF, R_WARN, REL, rng, genArchive, archiveCsv, referenceCsv, parseArchive, episodes, summary, classify, evaluate, calibrate, train, resetCal, loadReference, loadText, clear,
+g.PINNTrainer = Object.freeze({ REF, R_WARN, REL, rng, genArchive, archiveCsv, referenceCsv, referenceXlsx, parseArchive, episodes, summary, classify, evaluate, calibrate, train, resetCal, loadReference, loadText, clear,
   archive: () => cur, last: () => lastRun, busy: () => busyKind, fmtPct, crash: CT });
 })(window);

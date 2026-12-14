@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: styles/app/backgrounds.css  (ЭТАП 3)
+/* ARCTIC BUSBAR AI v2.5.0-prod: styles/app/backgrounds.css  (ЭТАП 3)
    Фон рабочей области #app: градиенты и мягкие волнистые узоры вместо плоской заливки. Выбор — Настройки → Интерфейс → «Фон рабочей области»
    (Store.settings.bg → html[data-bg]: waves | aurora | contour | mesh | plain). Режим «Полярная ночь 24/7» (html[data-polar="1"]) добавляет глубокие сумерки.
    Цвета берутся из --acc / --ok / --warn текущей темы, поэтому смена темы и акцента перекрашивает фон мгновенно.

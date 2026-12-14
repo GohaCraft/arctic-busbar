@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/hardware-link.js  (ЭТАП 3: реальное оборудование)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/hardware-link.js  (ЭТАП 3: реальное оборудование)
    Транспорт данных от оборудования, когда DEMO_MODE=false (в DEMO им можно пользоваться тоже: симулятор уступает живому источнику):
      • Web Serial (navigator.serial): ESP32 по USB, строки JSON по 115200 бод;
      • WebSocket к шлюзу FastAPI/Python (ws:// или wss://), те же строки JSON.

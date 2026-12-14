@@ -1,0 +1,24 @@
+/* ARCTIC BUSBAR AI v2.5.0-prod: styles/app/print.css  (ЭТАП 6, Б16: печатный лист журнала для плагина EXPORT-XLSX-PDF)
+   Лист #printSheet наполняет scripts/app/plugin-effects.js (auditPrint) и ставит на <html> атрибут data-printing. Правила печати работают ТОЛЬКО при этом атрибуте:
+   обычная печать страницы (Ctrl+P) не меняется. На экране лист скрыт всегда. «Сохранить как PDF» — в окне печати браузера (на телефоне: Поделиться → Печать). */
+#printSheet{display:none}
+@media print {
+  @page{size:A4 landscape;margin:12mm}
+  html[data-printing] body{background:#fff !important;color:#000 !important}
+  html[data-printing] body > :not(#printSheet){display:none !important}
+  html[data-printing] #printSheet{display:block !important;position:static;color:#000;background:#fff;font:10pt/1.35 "Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+  html[data-printing] #printSheet header{margin:0 0 6mm}
+  html[data-printing] #printSheet h1{margin:0 0 1.5mm;font-size:15pt;font-weight:700}
+  html[data-printing] #printSheet header p{margin:0;font-size:9pt;color:#333}
+  html[data-printing] #printSheet table{width:100%;border-collapse:collapse;table-layout:fixed}
+  html[data-printing] #printSheet thead{display:table-header-group}
+  html[data-printing] #printSheet th{padding:1.6mm 2mm;border:.25mm solid #555;background:#e6edf5;color:#000;font-size:8.5pt;font-weight:700;text-align:left}
+  html[data-printing] #printSheet td{padding:1.3mm 2mm;border:.25mm solid #999;vertical-align:top;font-size:8.5pt;overflow-wrap:anywhere}
+  html[data-printing] #printSheet tr{break-inside:avoid}
+  html[data-printing] #printSheet tr.rb td{color:#555;text-decoration:line-through}
+  html[data-printing] #printSheet th:nth-child(1){width:15mm}
+  html[data-printing] #printSheet th:nth-child(2){width:30mm}
+  html[data-printing] #printSheet th:nth-child(3){width:42mm}
+  html[data-printing] #printSheet th:nth-child(4){width:30mm}
+  html[data-printing] #printSheet th:nth-child(6){width:55mm}
+}

@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: styles/app/tokens-shadcn.css
+/* ARCTIC BUSBAR AI v2.5.0-prod: styles/app/tokens-shadcn.css
    Дизайн-система внутреннего интерфейса #app: shadcn/ui-токены, Obsidian-палитра, iOS Glass.
    Содержимое: семантические переменные трёх тем (Dark Obsidian / Amber Industrial / Light Engineering),
    типографика (Inter / SF Pro + JetBrains Mono с tabular-nums), базовые компоненты (кнопки, переключатели, бейджи, поля, сегменты),
@@ -177,6 +177,9 @@ html[data-theme=light] .seg>button.on{background:#fff;box-shadow:0 1px 2px rgba(
 @keyframes a-dot{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 55%,transparent)}70%,100%{box-shadow:0 0 0 6px transparent}}
 @keyframes a-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
 body.no-animations #app *,body.no-animations #app *::before,body.no-animations #app *::after{animation:none!important;transition:none!important}
+/* плавная смена темы (scripts/app/theme-fx.js): «занавес» цвета прежнего фона растворяется поверх уже переключённого интерфейса */
+.theme-veil{position:fixed;inset:0;z-index:9999;pointer-events:none;opacity:1;transition:opacity .4s ease}
+.theme-veil.out{opacity:0}
 @media (prefers-reduced-motion:reduce){#app *,#app *::before,#app *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 /* вертикальные grid-стеки: единственная колонка не раздувается содержимым (у grid-элементов min-width:auto) */

@@ -1,8 +1,8 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/pinn-simulator.js  (физическое ядро стенда, БЕЗ DOM)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/pinn-simulator.js  (физическое ядро стенда, БЕЗ DOM)
    «Живая» подстанция: ток / напряжение (S = √3·U·I), болтовой стык по Хольму (R_k = K / √F · film), температура с тепловой инерцией,
    RUL = RUL0·exp(−c·(R_k/R0 − 1)), вибрация проводов, буфер LTO + ДГУ, автоматический ввод резерва (АВР).
    Фильтр «PINN Kirchhoff Guard»: сравнивает ИК-температуру с физической оценкой при неизменном токе; нефизичный скачок помечается SPOOF FILTERED.
-   Три испытания стенда: heat (нагрев стыка → авария → АВР на Ввод 2), spoof (помеха пурги), blackout (0 В → LTO → ДГУ) + reset.
+   Четыре испытания стенда: heat (нагрев стыка → авария → АВР на Ввод 2), spoof (помеха пурги), blackout (0 В → LTO → ДГУ), freeze (ЭТАП 6: шоковая заморозка спреем −58 °C → резерв EKF) + reset.
    Работает только между входом и выходом из системы (abai:auth). Частота телеметрии — Store.get('tele') Гц; на экране значения плавно «скользят» (UI рисует спарклайны 60 FPS).
 
    ЭТАП 3: ИСТОЧНИК ДАННЫХ.  S.source:  'sim'  — симулятор (только DEMO_MODE=true, пока нет живого оборудования);
@@ -25,8 +25,11 @@
      ведущая проверяет подпись и право (CAN_SWITCH_RELAY) — Zero Trust работает и между вкладками; в журнале автором записи остаётся тот, кто нажал кнопку (detail.by).
      Ведущая вкладка закрыта или вышла из системы → ближайшая живая вкладка берёт руководство за ≤ 2.5 с и догоняет физику с последнего принятого такта.
    • Вернуть штатный режим можно только явно: «Сброс в штатный режим» (scenario('reset') / demoReset) или «Сброс демо-данных» (abai:restored, reason 'reset').
-   ЧЕСТНО О ГРАНИЦАХ: вкладки делят localStorage / BroadcastChannel только внутри одного браузерного профиля и одного адреса страницы. Телефон и ПК (разные устройства) без сервера
-   друг друга не видят — для них нужен транспорт Phase 2 (WebSocket FastAPI): точка подключения — Store.sync.post / Store.sync.on('plant').
+   ЭТАП 6: ПОДСТАНЦИЯ МЕЖДУ УСТРОЙСТВАМИ.  Если страница открыта вместе с сервером синхронизации (Store.sync.mode() === 'remote'), «ведущую» вкладку выбирает СЕРВЕР
+   (аренда роли, net-plant.js), а не localStorage браузера: ведущим может быть любое устройство — ПК, телефон жюри, стенд. Такты, события и полный снимок идут через сервер; якорь
+   abai.plant_state — документ plant на сервере (его читает новый ведущий при холодном старте). Команды ведомого устройства сервер проверяет по ЕГО сессии и передаёт ведущему вместе
+   с автором (d.by, проставляет сервер) и одноразовым номером (d.id): ведущий пишет событие в журнал с этим номером, а сервер ставит автором того, кто отдал команду.
+   Без сервера (файл, статический хостинг, тесты) всё работает по-старому: BroadcastChannel + localStorage одного браузера.
 
    ЭТАП 5: КАЛИБРУЕМАЯ ФИЗИКА.  Чистые функции PINN.core (без состояния / Store / DOM: hOf, rthEff, tempSS, rkFromIR, kirchhoff, irJump, physGate, EKF-«виртуальный ИК-датчик»)
    считают и живой стенд, и обучение на архиве (PINNTrainer), и краш-тесты (песочница): «боевая» и «тестовая» физика не могут разойтись.
@@ -35,16 +38,17 @@
    (C.RTH, h₁ = 3,8, допуск 6 К), поэтому поведение стенда и все прежние сценарии не меняются. Ветер v (м/с) — необязательное поле протокола HardwareLink (метео-модуль BME280 + анемометр);
    если его нет, а в реестре Store.sensors есть MPU6050, скорость ветра грубо оценивается по вибрации (ЭВРИСТИКА: 0,02 g на 1 м/с над фоном — не измерение, поэтому только при привязанном MPU6050).
    Реестр Store.sensors (SensorAutoDetect) определяет, какие формулы «привязаны» к узлам: PINN.bindings() отдаёт их с признаком live (данные этой роли реально идут).
-   «Виртуальный датчик» EKF (состояние [T, R_пер], прогноз по I(t) при слепом ИК) живёт в ядре и в краш-тесте №3; в живой ingest-цепочке он НЕ включён —
-   принцип этапа 3 «чего датчик не прислал, того не показываем» важнее.
+   «Виртуальный датчик» EKF (состояние [T, R_пер], прогноз по I(t) при слепом ИК) живёт в ядре и в краш-тесте №3. ЭТАП 6: он включён в живую цепочку КАК РЕЗЕРВ и ТОЛЬКО на холод
+   (core.ekfGate): шоковая заморозка спреем −55…−60 °C → 2 отсчёта вне ворот → S.ekf.active, температуру ведёт EKF, событие abai:ekf; возврат — 8 отсчётов в воротах. Принцип этапа 3
+   «чего датчик не прислал, того не показываем» цел: на экране всегда рядом показание датчика (S.ekf.raw) и оценка EKF, подпись «считает физика», а нагрев сверху резерв не включает.
 
    События (window): abai:sim (каждый такт, detail = state), abai:source {source, prev}, abai:alarm {kind, active, ...}, abai:ats {to, auto, reason}, abai:scenario {name, phase},
-   abai:spoof {raw, filtered}, abai:dgu {state, auto}, abai:plugin-alarm {id, note}, abai:plugin-error {id, message}, abai:cmdfail {name}; у событий, принятых от ведущей вкладки, detail.remote = true,
+   abai:spoof {raw, filtered}, abai:ekf {active, raw, est}, abai:dgu {state, auto}, abai:plugin-alarm {id, note}, abai:plugin-error {id, message}, abai:cmdfail {name}; у событий, принятых от ведущей вкладки, detail.remote = true,
    у событий от удалённой команды — detail.by = {id, fio, role}.
    API: window.PINN. Python-плагины здесь НЕ исполняются (Phase 2: сервер FastAPI). */
 (function (g) {
 'use strict';
-const C = { U0: 110.2, I0: 780, T0: 42.4, TEND: 85, TAMB: -18, R0: 14.2, REND: 95, F0: 31.5, FEND: 12, RUL0: 4200, RULEND: 15, FREQ0: 3.2, ACC0: 0.18, SOC0: 98, LTOT: -18.4, HEAT_DUR: 18, SPOOF_DUR: 14 };
+const C = { U0: 110.2, I0: 780, T0: 42.4, TEND: 85, TAMB: -18, R0: 14.2, REND: 95, F0: 31.5, FEND: 12, RUL0: 4200, RULEND: 15, FREQ0: 3.2, ACC0: 0.18, SOC0: 98, LTOT: -18.4, HEAT_DUR: 18, SPOOF_DUR: 14, FREEZE_DUR: 28, FREEZE_T: -58, EKF_TAU: 6 };
 C.K = C.R0 * Math.sqrt(C.F0);                                             // 79.7 µΩ·√kN
 C.FILM = C.REND / (C.K / Math.sqrt(C.FEND));                              // 4.129: при F = 12 кН и пленке 4.13 → R_k = 95 µΩ
 C.RULC = Math.log(C.RUL0 / C.RULEND) / (C.REND / C.R0 - 1);               // RUL(95 µΩ) = 15 мин
@@ -95,6 +99,31 @@ const core = (() => {
     return { T: fp.T + K0 * y, Rk: Math.max(0, fp.Rk + K1 * y), p00: fp.p00 * sig * sig / S, p01: fp.p01 * sig * sig / S, p11: fp.p11 - fp.p01 * fp.p01 / S };
   };
   const ekfStep = (f, u, z, cal, sig) => { const fp = ekfPredict(f, u, cal); return z != null && isFinite(z) ? ekfUpdate(fp, z, sig) : fp; };
+  /* РЕЗЕРВ EKF (ЭТАП 6, «шоковая заморозка»): когда ИК «слепнет», температуру ведёт EKF по току и тепловой модели. g = {f, blind, nOut, back} — состояние шлюза;
+     raw — отсчёт ИК; u = {I, Ta, v, dt, tau}; sig — СКО ИК, К; hold — Кирхгоф сейчас держит оценку (такой отсчёт фильтр не обучает).
+     Включение: отсчёт ниже прогноза EKF больше чем на ворота G = max(4·√(P + σ²), ½·допуска) И холоднее воздуха на 15 К — 2 отсчёта подряд (под током стык не может быть
+     холоднее воздуха: это спрей −55…−60 °C, обрыв или помеха). Возврат — 8 отсчётов подряд внутри ворот. Нагрев сверху (горелка до +85 °C) — НЕ «слепота»: резерв включается только на холод.
+     Возвращает {T, blind, sw: 'on' | 'off' | '', y, G}: T — оценка EKF (она и есть показание, пока blind). */
+  const ekfGate = (gt, raw, u, cal, sig, hold) => {
+    if (!gt.f) gt.f = ekfNew(raw, Math.min(1e4, Math.max(0, rkFromIR(raw, u.Ta, Math.max(u.I, 1), u.v, cal))));
+    const fp = ekfPredict(gt.f, u, cal), y = raw - fp.T, G = Math.max(4 * Math.sqrt(fp.p00 + sig * sig), 0.5 * cal.kirTol), cold = y < -G && raw < u.Ta - 15;
+    let sw = '';
+    if (!gt.blind) {
+      if (cold) { gt.nOut++; gt.f = fp; if (gt.nOut >= 2) { gt.blind = true; gt.back = 0; sw = 'on'; } }
+      else { gt.nOut = 0; gt.f = hold ? fp : ekfUpdate(fp, raw, sig); }
+    } else {
+      gt.f = fp; gt.back = Math.abs(y) <= G ? gt.back + 1 : 0;
+      gt.pl = raw >= u.Ta - 15 ? (gt.pl || 0) + u.dt : 0;                                           // сколько секунд подряд ИК показывает физически возможное (не холоднее воздуха на 15 К)
+      if (gt.back >= 8) { gt.blind = false; gt.nOut = 0; gt.back = 0; gt.pl = 0; gt.f = ekfUpdate(fp, raw, sig); sw = 'off'; }
+      else if (gt.pl >= RECOVER_S) {                                                                // ЭТАП 6, краш-тест потока: возврат только «по прогнозу» зашёл бы в тупик, если сама модель ушла (R_пер → 0,
+        gt.f = ekfNew(raw, Math.min(1e4, Math.max(0, rkFromIR(raw, u.Ta, Math.max(u.I, 1), u.v, cal))));  // оценка замёрзла у температуры воздуха): датчик давно показывает правдоподобное — оценка берётся заново по нему
+        gt.blind = false; gt.nOut = 0; gt.back = 0; gt.pl = 0; sw = 'off';
+      }
+    }
+    return { T: gt.f.T, blind: gt.blind, sw, y, G };
+  };
+  const RECOVER_S = 60;                                                                              // секунд правдоподобных отсчётов, после которых «слепота» снимается независимо от прогноза модели
+  const ekfGateNew = (T, Rk, blind) => ({ f: T == null ? null : ekfNew(T, Rk), blind: !!blind, nOut: 0, back: 0 });   // пустой шлюз (ждёт первого отсчёта) или шлюз, продолжающий чужую оценку (смена ведущей вкладки, подхват якоря)
   /* Фильтр Кирхгофа (шаг): a = {est, lastT, lastI} — оценка и прошлые отсчёты; gd = {until, raw, active, est} — удержание. Тот же код — в ingest() живого стенда и в краш-тестах. */
   const guardStep = (a, gd, raw, I, hasI, dt, now, cal, hold, gOn) => {
     if (a.est === null) a.est = raw;
@@ -106,7 +135,7 @@ const core = (() => {
     gd.est = a.est;
     return { flagged, filtered, active: gd.active, out: gd.active ? a.est : raw };
   };
-  return Object.freeze({ H0, DEF: CAL_DEF, mk, hOf, rthEff, dTss, tempSS, rkFromIR, windFromVib, kirchhoff, irJump, physGate, ekfNew, ekfPredict, ekfUpdate, ekfStep, guardStep });
+  return Object.freeze({ H0, DEF: CAL_DEF, mk, hOf, rthEff, dTss, tempSS, rkFromIR, windFromVib, kirchhoff, irJump, physGate, ekfNew, ekfPredict, ekfUpdate, ekfStep, ekfGate, ekfGateNew, guardStep });
 })();
 const rnd = Math.random, gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) * 1.732;
 const smooth = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
@@ -161,19 +190,19 @@ const SERIES_KEYS = ['temp', 'cur', 'acc', 'vdc', 'rk', 'volt'];
 let packets = [], timer = 0, wanderP = [rnd() * 6.28, rnd() * 6.28, rnd() * 6.28, rnd() * 6.28];
 let sp = { next: 0, until: 0, off: 0, first: true };
 let pluginErr = {}, pluginAlarm = {};
-let sinceBlackout = 0, hw = { last: 0, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null }, hbAt = 0;
+let sinceBlackout = 0, hw = { last: 0, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null, seen: {}, ek: core.ekfGateNew() }, hbAt = 0, ekNote = false;   // ekNote — о каком состоянии резерва EKF подписчики уже знают
 /* Этап 4: роль вкладки и общий якорь */
 let leader = true, lead = null, booting = false, haveState = false, awaitFull = false, dirty = false, lastAnchor = 0, unsub = null, actor = null;
-const stats = { out: 0, inn: 0, cmdOut: 0, cmdIn: 0, taken: 0, lost: 0, anchors: 0 };
+const stats = { out: 0, inn: 0, cmdOut: 0, cmdIn: 0, taken: 0, lost: 0, anchors: 0, bad: 0 };
 const KEY_PLANT = 'abai.plant_state', MAX_AGE_MS = 12 * 3600e3, ANCHOR_EVERY_MS = 2000;
-const SCEN = ['heat', 'spoof', 'blackout'];
+const SCEN = ['heat', 'spoof', 'blackout', 'freeze'];
 
 const nominal = () => ({
   running: false, source: 'none', have: allHave(false), live: false, Ta: C.TAMB, v: 0, ts: Date.now(), scenario: 'none', scenT: 0, h: 0, hT: 0,
   U: C.U0, I: C.I0, S: SQ3 * C.U0 * C.I0 / 1000, mU: C.U0, mI: C.I0, mS: SQ3 * C.U0 * C.I0 / 1000, Tt: C.T0, Traw: C.T0, T: C.T0, Rk: C.R0, F: C.F0, P: C.I0 * C.I0 * C.R0 * 1e-6, rul: C.RUL0,
   freq: C.FREQ0, acc: C.ACC0, vdc: 220.4, soc: C.SOC0, ltoT: C.LTOT,
   in1: 'closed', in2: 'closed', ats: 'open', dgu: 'standby', src: 'IN1', dguAt: 0,
-  guard: { active: false, until: 0, raw: 0, est: C.T0 }, link: { ina: true }, spoofSeen: false,
+  guard: { active: false, until: 0, raw: 0, est: C.T0 }, ekf: { active: false, raw: 0, est: C.T0, since: 0 }, link: { ina: true }, spoofSeen: false,
   alarm: { active: false, kind: '', since: 0, acked: false }, status: {}, vibState: 'ok', ltoState: 'standby', cmdUntil: 0
 });
 function freshSeries() {
@@ -184,7 +213,7 @@ function freshSeries() {
 function fresh() {
   Object.assign(S, nominal());
   freshSeries(); sp = { next: 0, until: 0, off: 0, first: true }; pluginAlarm = {}; sinceBlackout = 0;
-  hw = { last: 0, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null };
+  hw = { last: 0, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null, seen: {}, ek: core.ekfGateNew() }; ekNote = false;
 }
 const wander = (t, a, b, i) => Math.sin(t / 37.3 + wanderP[i]) * a + Math.sin(t / 11.1 + wanderP[(i + 1) % 4]) * b;
 const jointI = () => (S.in1 === 'closed' && S.U > 5 ? S.I : 0);
@@ -193,9 +222,9 @@ const rulOf = rk => C.RUL0 * Math.exp(-C.RULC * (rk / C.R0 - 1));
 /* ======================= ЭТАП 4: СВЯЗЬ МЕЖДУ ВКЛАДКАМИ ======================= */
 const SYNC = () => (ST() && ST().sync) || null;
 const ME = () => (SYNC() ? SYNC().id : '');
-const FWD = { 'abai:alarm': 1, 'abai:ats': 1, 'abai:dgu': 1, 'abai:scenario': 1, 'abai:spoof': 1, 'abai:source': 1, 'abai:plugin-alarm': 1, 'abai:plugin-error': 1, 'abai:cmdfail': 1 };
+const FWD = { 'abai:alarm': 1, 'abai:ats': 1, 'abai:dgu': 1, 'abai:scenario': 1, 'abai:spoof': 1, 'abai:ekf': 1, 'abai:source': 1, 'abai:plugin-alarm': 1, 'abai:plugin-error': 1, 'abai:cmdfail': 1 };
 const SNAP_KEYS = ['source', 'have', 'live', 'Ta', 'v', 'ts', 'scenario', 'scenT', 'h', 'hT', 'U', 'I', 'S', 'mU', 'mI', 'mS', 'Tt', 'Traw', 'T', 'Rk', 'F', 'P', 'rul', 'freq', 'acc', 'vdc', 'soc', 'ltoT',
-  'in1', 'in2', 'ats', 'dgu', 'src', 'dguAt', 'guard', 'link', 'spoofSeen', 'alarm', 'status', 'vibState', 'ltoState', 'cmdUntil'];
+  'in1', 'in2', 'ats', 'dgu', 'src', 'dguAt', 'guard', 'ekf', 'link', 'spoofSeen', 'alarm', 'status', 'vibState', 'ltoState', 'cmdUntil'];
 const NUMF = { Ta: [-100, 80], v: [0, 80], ts: [0, 4e12], scenT: [0, 1e7], h: [0, 1], hT: [0, 1], U: [0, 500], I: [0, 6000], S: [0, 2000], mU: [0, 500], mI: [0, 6000], mS: [0, 2000], Tt: [-100, 500], Traw: [-100, 3000], T: [-100, 500],
   Rk: [0, 1e5], F: [0, 200], P: [0, 1e7], rul: [0, 1e7], freq: [0, 200], acc: [0, 100], vdc: [0, 500], soc: [0, 100], ltoT: [-100, 120], dguAt: [0, 4e12], cmdUntil: [0, 4e12] };
 const ENUMF = { source: ['sim', 'hw', 'none'], scenario: ['none'].concat(SCEN), in1: ['open', 'closed'], in2: ['open', 'closed'], ats: ['open', 'closed'], dgu: ['standby', 'starting', 'active'],
@@ -216,6 +245,7 @@ function cleanSnap(r) {
   ['live', 'spoofSeen'].forEach(k => { if (typeof r[k] === 'boolean') o[k] = r[k]; });
   if (r.have && typeof r.have === 'object') { const h = allHave(false); Object.keys(h).forEach(k => { h[k] = r.have[k] === true; }); o.have = h; }
   if (r.guard && typeof r.guard === 'object') o.guard = { active: r.guard.active === true, until: clampn(fin(r.guard.until, 0), 0, 4e12), raw: clampn(fin(r.guard.raw, 0), -100, 3000), est: clampn(fin(r.guard.est, C.T0), -100, 500) };
+  if (r.ekf && typeof r.ekf === 'object') o.ekf = { active: r.ekf.active === true, raw: clampn(fin(r.ekf.raw, 0), -100, 3000), est: clampn(fin(r.ekf.est, C.T0), -100, 500), since: clampn(fin(r.ekf.since, 0), 0, 4e12) };
   if (r.link && typeof r.link === 'object') o.link = { ina: r.link.ina !== false };
   if (r.alarm && typeof r.alarm === 'object') o.alarm = { active: r.alarm.active === true, kind: ['heat', 'false', 'blackout'].indexOf(r.alarm.kind) >= 0 ? r.alarm.kind : '', since: clampn(fin(r.alarm.since, 0), 0, 4e12), acked: r.alarm.acked === true };
   if (!o.alarm.active) o.alarm = { active: false, kind: '', since: 0, acked: false };
@@ -252,11 +282,13 @@ function unpackSeries(h, ts) {
   });
 }
 
-/* ---------- якорь abai.plant_state ---------- */
-const memStore = {};
-const lsGet = k => { try { return g.localStorage.getItem(k); } catch (e) { return k in memStore ? memStore[k] : null; } };
-const lsSet = (k, v) => { memStore[k] = v; try { g.localStorage.setItem(k, v); } catch (e) { /* остаётся в памяти вкладки */ } };
-const lsDel = k => { delete memStore[k]; try { g.localStorage.removeItem(k); } catch (e) { /* ok */ } };
+/* ---------- якорь abai.plant_state: Store.sync.store (локально — localStorage вкладки, на сервере — документ plant; писать может только ведущий) ---------- */
+const memAnchor = {};                                                                                                  // без Store.sync (голое ядро в тестах) — прежний путь: localStorage, а если его нет — память
+const AST = () => { const y = SYNC(); return y && y.store ? y.store : null; };
+const LSA = () => { try { return g.localStorage || null; } catch (e) { return null; } };
+const lsGet = k => { const s = AST(), l = s ? null : LSA(); try { return s ? s.get(k) : l ? l.getItem(k) : (k in memAnchor ? memAnchor[k] : null); } catch (e) { return null; } };
+const lsSet = (k, v, force) => { const s = AST(), l = s ? null : LSA(); try { if (s) s.set(k, v, force); else if (l) l.setItem(k, v); else memAnchor[k] = v; } catch (e) { memAnchor[k] = v; } };
+const lsDel = k => { const s = AST(), l = s ? null : LSA(); try { if (s) s.del(k); else if (l) l.removeItem(k); else delete memAnchor[k]; } catch (e) { delete memAnchor[k]; } };
 function readAnchor() {
   const raw = lsGet(KEY_PLANT); if (!raw) return null;
   let a; try { a = JSON.parse(raw); } catch (e) { return null; }
@@ -270,7 +302,7 @@ function persist(force) {
   const now = Date.now(); if (!force && !dirty && now - lastAnchor < ANCHOR_EVERY_MS) return;
   dirty = false; lastAnchor = now; stats.anchors++;
   const a = { v: 1, ts: S.ts, by: ME(), s: snap(), x: extra(), h: packSeries(S.ts) };
-  lsSet(KEY_PLANT, JSON.stringify(a, (k, v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v)));
+  lsSet(KEY_PLANT, JSON.stringify(a, (k, v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v)), !!force);
 }
 const dropAnchor = () => lsDel(KEY_PLANT);
 
@@ -279,19 +311,34 @@ function wire(k, o) { const y = SYNC(); if (!y) return false; o.k = k; return y.
 const bearer = () => { try { return ST().session.bearer() || ''; } catch (e) { return ''; } };
 function forward(c, a) { const tok = bearer(); if (!tok || !SYNC()) return false; stats.cmdOut++; return wire('cmd', { c, a, tok }); }
 /* единственная точка рассылки событий: свои — сразу слушателям; ведущая вкладка ещё и остальным вкладкам (со снимком состояния на момент события) */
+const pub = d => { if (!d || !d.by || !d.by.cmd) return d; const by = Object.assign({}, d.by); delete by.cmd; return Object.assign({}, d, { by }); };   // номер команды знает только ведущий: остальным вкладкам он не нужен
 function emit(n, d) {
   if (actor && FWD[n]) d = Object.assign({}, d, { by: actor });
   emitLocal(n, d);
-  if (FWD[n] && S.running) { dirty = true; if (leader) { stats.out++; wire('ev', { n, d, snap: snap(), x: extra() }); } }
+  if (FWD[n] && S.running) { dirty = true; if (leader) { stats.out++; wire('ev', { n, d: pub(d), snap: snap(), x: extra() }); } }
 }
 function pushSeries(now) {                                                 // история для спарклайнов; в режиме hw — только реально пришедшие величины
   const H = S.have, push = (k, v, raw) => { const s = series[k]; s.t.push(now); s.v.push(v); s.r.push(raw == null ? v : raw); const cut = now - SPAN * 1000; while (s.t.length && s.t[0] < cut) { s.t.shift(); s.v.shift(); s.r.shift(); } };
   if (H.T) push('temp', S.T, S.Traw); if (H.I) push('cur', S.mI); if (H.acc) push('acc', S.acc); if (H.vdc) push('vdc', S.vdc); if (H.Rk) push('rk', S.Rk); if (H.U) push('volt', S.mU);
 }
 /* ведомая вкладка: такт ведущей */
+const PK_NUM = ['t', 'U', 'I', 'T', 'Traw', 'Rk', 'F', 'f', 'a', 'Vdc'];
+/* «Пакет» в журнале краш-диалога — снимок publish(): только известные поля, числа конечные; всё остальное (чужие ключи, гигантские строки, объекты) отбрасывается */
+function cleanPk(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  const o = {}; PK_NUM.forEach(k => { const v = p[k]; o[k] = typeof v === 'number' && isFinite(v) ? clampn(v, -1e7, 4e12) : null; });
+  o.src = ENUMF.src.indexOf(p.src) >= 0 ? p.src : 'IN1'; o.ats = p.ats === 'closed' ? 'closed' : 'open'; o.guard = p.guard === true; return o;
+}
+/* Ряд графика: три массива одной длины ≤ 600; в ряд попадают только точки, где все три значения — конечные числа (иначе в SVG-путь графика попал бы NaN) */
+function cleanSeries(a) {
+  if (!a || typeof a !== 'object' || !Array.isArray(a.t) || !Array.isArray(a.v) || !Array.isArray(a.r) || a.t.length !== a.v.length || a.t.length !== a.r.length || a.t.length > 600) return null;
+  const o = { t: [], v: [], r: [] }, ok = x => typeof x === 'number' && isFinite(x) && Math.abs(x) < 4e12;
+  for (let i = 0; i < a.t.length; i++) if (ok(a.t[i]) && ok(a.v[i]) && ok(a.r[i])) { o.t.push(a.t[i]); o.v.push(a.v[i]); o.r.push(a.r[i]); }
+  return o;
+}
 function applyTick(d) {
   stats.inn++; adoptSnap(cleanSnap(d.s), cleanExtra(d.x)); pushSeries(S.ts);
-  if (d.pk && typeof d.pk === 'object') { packets.push(d.pk); if (packets.length > 5) packets.shift(); }
+  const pk = cleanPk(d.pk); if (pk) { packets.push(pk); if (packets.length > 5) packets.shift(); }
   emitLocal('abai:sim', S);
 }
 function applyEvent(d) {
@@ -301,8 +348,8 @@ function applyEvent(d) {
 }
 function applyFull(d) {
   stats.inn++; adoptSnap(cleanSnap(d.snap), cleanExtra(d.x));
-  if (d.ser && typeof d.ser === 'object') SERIES_KEYS.forEach(k => { const a = d.ser[k]; if (a && Array.isArray(a.t) && Array.isArray(a.v) && Array.isArray(a.r) && a.t.length === a.v.length && a.t.length === a.r.length && a.t.length <= 600) series[k] = { t: a.t.map(Number), v: a.v.map(Number), r: a.r.map(Number) }; });
-  packets = Array.isArray(d.pk) ? d.pk.slice(-5) : []; awaitFull = false; emitLocal('abai:sim', S);
+  if (d.ser && typeof d.ser === 'object') SERIES_KEYS.forEach(k => { const c = cleanSeries(d.ser[k]); if (c) series[k] = c; });
+  packets = Array.isArray(d.pk) ? d.pk.slice(-5).map(cleanPk).filter(Boolean) : []; awaitFull = false; emitLocal('abai:sim', S);
 }
 const sendFull = () => { stats.out++; wire('full', { snap: snap(), x: extra(), ser: series, pk: packets }); };
 function onWire(m) {
@@ -315,15 +362,25 @@ function onWire(m) {
 }
 const tickOut = pk => { if (leader && S.running) { stats.out++; wire('tick', { s: snap(), x: extra(), pk: pk || null }); } };
 
-/* команда из ведомой вкладки: подпись токена, право, затем обычное выполнение; автор события — владелец токена */
-function runCmd(d) {
+/* Команда из ведомой вкладки: кто её отдал и какими правами он обладает.
+   Серверный режим: право проверил сервер по сессии отправителя, а автор (d.by) и одноразовый номер (d.id) проставлены им же — подделать их нельзя.
+   Локальный режим: проверяем подпись токена здесь. Автор события журнала — тот, кто отдал команду. */
+function cmdActor(d) {
+  const y = SYNC();
+  if (y && y.mode() === 'remote') {
+    const b = d.by; if (!b || typeof b !== 'object' || typeof b.id !== 'string' || !b.id) return null;
+    return { who: { id: b.id, fio: String(b.fio || ''), role: String(b.role || ''), login: String(b.login || ''), cmd: String(d.id || '') }, pm: Array.isArray(b.pm) ? b.pm : [] };
+  }
   const v = typeof d.tok === 'string' && DBS() ? DBS().verifySession(d.tok) : null;
-  if (!v || !v.ok) return;                                                 // без действующей подписи команда не исполняется
-  stats.cmdIn++; const pm = v.payload.pm || [], a = Array.isArray(d.a) ? d.a : [];
-  actor = { id: v.user.id, fio: v.user.fio, role: v.user.role, login: v.user.login };
+  if (!v || !v.ok) return null;                                            // без действующей подписи команда не исполняется
+  return { who: { id: v.user.id, fio: v.user.fio, role: v.user.role, login: v.user.login }, pm: v.payload.pm || [] };
+}
+function runCmd(d) {
+  const c = cmdActor(d); if (!c) return;
+  stats.cmdIn++; const a = Array.isArray(d.a) ? d.a : []; actor = c.who;
   try {
-    if (d.c === 'act') { if (['transfer', 'return', 'dgu.start', 'dgu.stop'].indexOf(a[0]) >= 0 && pm.indexOf('CAN_SWITCH_RELAY') >= 0) execAct(String(a[0])); }
-    else if (d.c === 'ack') { if (pm.indexOf('CAN_SWITCH_RELAY') >= 0) ack(); }
+    if (d.c === 'act') { if (['transfer', 'return', 'dgu.start', 'dgu.stop'].indexOf(a[0]) >= 0 && c.pm.indexOf('CAN_SWITCH_RELAY') >= 0) execAct(String(a[0])); }
+    else if (d.c === 'ack') { if (c.pm.indexOf('CAN_SWITCH_RELAY') >= 0) ack(); }
     else if (d.c === 'scenario') execScenario(String(a[0]));
     else if (d.c === 'reset') { if (S.source === 'sim') reset(false); }
   } finally { actor = null; }
@@ -339,7 +396,7 @@ function prio() {
 function onRole(is) {
   leader = is; if (booting || !S.running) return;
   if (is) {                                                                // стали ведущей: догнать физику с последнего принятого такта, запустить плагины и таймер
-    stats.taken++; const now = Date.now(); hw = { last: 0, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null };
+    stats.taken++; const now = Date.now(); hw = { last: 0, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null, seen: seedSeen(now), ek: ekSeed() };
     advance(now, true); syncPlugins(); restartTimer(); persist(true);
   } else {                                                                 // уступили: больше не считаем, плагины не гоняем, просим у ведущей полный снимок
     stats.lost++; clearInterval(timer); timer = 0; const H = PH(); if (H) H.stop(); awaitFull = true; wire('hello', {});
@@ -362,6 +419,15 @@ function onPluginResult(r) {
 const syncPlugins = () => { const H = PH(); if (H && ST() && leader) H.sync(ST().plugins.list()); };
 
 /* ---------- один такт физики ---------- */
+/* форма «спрея» для испытания freeze: 3 с падение ИК к −58 °C, удержание до 20 с, 6 с возврат (0…1 — доля пути к −58 °C) */
+const freezeShape = t => (t < 3 ? smooth(t / 3) : t < 20 ? 1 : t < 26 ? 1 - smooth((t - 20) / 6) : 0);
+/* показание резерва EKF → S.ekf (+ событие abai:ekf, когда подписчики ещё не знают о текущем состоянии; в «тихом» догоне событий нет, о переключении сообщит ближайший «громкий» такт) */
+const ekSeed = () => { ekNote = S.ekf.active; return core.ekfGateNew(S.ekf.est, S.Rk, S.ekf.active); };      // шлюз, продолжающий оценку из снимка: отсчёт «−58 °C» не становится стартовой температурой
+function setEkf(ek, raw, now, quiet) {
+  const was = S.ekf.active;
+  S.ekf = { active: ek.blind, raw: ek.blind ? raw : 0, est: ek.T, since: ek.blind ? (was ? S.ekf.since : now) : 0 };
+  if (!quiet && ek.blind !== ekNote) { ekNote = ek.blind; emit('abai:ekf', { active: ek.blind, raw, est: ek.T }); }
+}
 function step(dt, at, quiet) {
   const now = at || Date.now(), thr = ST().thr.all(), tSec = now / 1000;
   const blackout = S.scenario === 'blackout';
@@ -370,6 +436,7 @@ function step(dt, at, quiet) {
     S.scenT += dt;
     if (S.scenario === 'heat') S.hT = smooth(S.scenT / C.HEAT_DUR);
     if (S.scenario === 'spoof' && S.scenT > C.SPOOF_DUR) endScenario();
+    if (S.scenario === 'freeze' && S.scenT > C.FREEZE_DUR) endScenario();
     if (S.scenario === 'heat' && S.scenT > 55) endScenario();
   } else S.hT = 0;
   const energized = S.in1 === 'closed' && S.U > 5;
@@ -400,7 +467,7 @@ function step(dt, at, quiet) {
   }
   const spoof = now < sp.until ? sp.off : 0;
   if (!spoof) sp.off = 0;
-  S.Traw = S.Tt + gauss() * sigma + spoof;
+  S.Traw = S.Tt + gauss() * sigma + spoof + (S.scenario === 'freeze' ? (C.FREEZE_T - S.Tt) * freezeShape(S.scenT) : 0);   // спрей: ИК падает к −58 °C, стык при этом остаётся прежним
   const est = S.Tt + gauss() * 0.06, gp = plugP('PINN-KIRCHHOFF-GUARD'), hold = (+gp.hold_s || 6) * 1000, tol = cal().kirTol;                  // допуск невязки — из калибровки (по умолчанию 6 К)
   const gOn = plugOn('PINN-KIRCHHOFF-GUARD'), flagged = gOn && Math.abs(S.Traw - est) > tol;   // скачок ИК без изменения тока нефизичен
   S.guard.est = est;
@@ -410,7 +477,8 @@ function step(dt, at, quiet) {
   }
   S.guard.active = gOn && now < S.guard.until;
   if (!S.guard.active) S.guard.raw = 0;
-  S.T = flagged ? est : S.Traw;
+  const ek = core.ekfGate(hw.ek, S.Traw, { I: Ij, Ta: S.Ta, v: S.v, dt, tau: C.EKF_TAU }, cal(), sigma, S.guard.active); setEkf(ek, S.Traw, now, quiet);
+  S.T = ek.blind ? ek.T : flagged ? est : S.Traw;                          // ИК «слеп» (шоковая заморозка) → показание ведёт резерв EKF
   /* вибрация */
   S.freq = C.FREQ0 + wander(tSec, 0.06, 0.03, 2) + gauss() * 0.012;
   S.acc = Math.max(0.01, C.ACC0 + wander(tSec, 0.016, 0.008, 3) + gauss() * 0.004);
@@ -503,7 +571,11 @@ function reset(silent) {
   if (S.alarm.active) clearAlarm();
   if (!silent) emit('abai:scenario', { name: was === 'none' ? 'reset' : was, phase: 'reset' });
   if (silent) S.Tt = Math.max(S.Tt, C.TAMB);
-  else { S.Tt = S.T = S.Traw = C.T0; S.guard.est = C.T0; }                  // явный «Сброс стенда»: тепловое состояние сразу штатное (без долгого остывания)
+  else {
+    S.Tt = S.T = S.Traw = C.T0; S.guard.est = C.T0;                          // явный «Сброс стенда»: тепловое состояние сразу штатное (без долгого остывания)
+    hw.ek = core.ekfGateNew(); S.ekf = { active: false, raw: 0, est: C.T0, since: 0 };   // резерв EKF сбрасывается вместе со стыком, иначе его оценка «остывала» бы минутами и экран держал «заморозку»
+    if (ekNote) emit('abai:ekf', { active: false, raw: C.T0, est: C.T0 }); ekNote = false;   // подписчики узнают о возврате (журнал, экран стенда)
+  }
 }
 function execScenario(name) {
   if (!S.running || S.source !== 'sim') return false;                          // испытания стенда существуют только у симулятора (DEMO_MODE)
@@ -558,7 +630,7 @@ function startSim(prev) {                                                     //
 function toHw(now) {                                                          // первый живой пакет: симуляция и её тревоги отбрасываются
   if (S.source === 'sim') { reset(true); dropAnchor(); }
   S.in1 = 'closed'; S.ats = 'open'; S.dgu = 'standby'; S.dguAt = 0; S.src = 'IN1'; S.scenario = 'none'; S.v = 0;
-  hw = { last: now, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null };
+  hw = { last: now, lastEmit: 0, est: null, lastT: null, lastI: null, rk: null, seen: {}, ek: core.ekfGateNew() }; ekNote = false;
   setSource('hw'); S.have.sw = false;
 }
 function lostHw() {
@@ -569,10 +641,45 @@ function lostHw() {
 const isLive = () => (S.source === 'sim' ? S.U > 5 : S.source === 'hw' ? (S.have.U ? S.U > 5 : (S.have.I ? S.I > 5 : false)) : false);
 
 /* Один пакет от оборудования (HardwareLink.sample) → состояние. Вызывается из abai:hw; не чаще tele Гц обновляет экран. Только ведущая вкладка (у вкладки с живым оборудованием приоритет выше). */
-function ingest(sm) {
-  if (!S.running || !sm || typeof sm !== 'object') return false;
+/* Срок годности канала. Раньше поле, пришедшее хоть раз, оставалось «живым» навсегда: оборвался датчик ветра — расчёт R_пер продолжался по последнему ветру, оборвался ИНА219 — на экране
+   вечно стоял «ток 780 А». Теперь канал, от которого нет отсчётов HW_TTL_MS, объявляется пропавшим (как будто его не было): экран показывает «нет данных», статус датчика — «off», фильтры этого
+   канала начинают заново (первое показание после возврата принимается как исходное, а не как «скачок» относительно старого). Связь целиком отслеживает HardwareLink (stale → lostHw). */
+const HW_FIELDS = ['T', 'Ta', 'I', 'U', 'acc', 'v', 'vdc', 'soc'], HW_TTL_MS = 15000;
+const seedSeen = now => { const o = {}; HW_FIELDS.forEach(k => { if (S.have[k]) o[k] = now; }); return o; };
+function expireChannels(now) {
+  const H = S.have, gone = HW_FIELDS.filter(k => H[k] && hw.seen[k] !== undefined && now - hw.seen[k] > HW_TTL_MS);
+  if (!gone.length) return;
+  gone.forEach(k => { H[k] = false; });
+  if (gone.indexOf('v') >= 0) S.v = 0;
+  if (gone.indexOf('Ta') >= 0) S.Ta = C.TAMB;
+  if (gone.indexOf('I') >= 0) { hw.lastI = null; hw.rk = null; }
+  if (gone.indexOf('T') >= 0) {
+    hw.est = null; hw.lastT = null; hw.rk = null; hw.ek = core.ekfGateNew(); S.guard.active = false; S.guard.until = 0; S.spoofSeen = false;
+    setEkf({ blind: false, T: S.T }, S.Traw, now, false);
+  }
+  stats.expired = (stats.expired || 0) + gone.length;
+}
+
+/* Пакет железа проходит очистку ЗДЕСЬ, а не только в HardwareLink: событие abai:hw может послать любой код страницы (плагин, расширение, XSS), а одна строка вместо числа или
+   метка времени NaN отравили бы фильтр Кирхгофа и EKF навсегда (все дальнейшие вычисления — NaN). Поля вне диапазона протокола отбрасываются, как в hardware-link.js. */
+const HW_RANGE = { T: [-90, 1500], Ta: [-90, 150], I: [0, 100000], U: [0, 1200], acc: [0, 160], vdc: [0, 1000], soc: [0, 100], v: [0, 80] };
+function cleanSample(sm) {
+  if (!sm || typeof sm !== 'object' || Array.isArray(sm)) return null;
+  const o = {};
+  try {
+    Object.keys(HW_RANGE).forEach(k => { const v = sm[k]; if (typeof v === 'number' && isFinite(v) && v >= HW_RANGE[k][0] && v <= HW_RANGE[k][1]) o[k] = v; });
+    ['in1', 'dgu'].forEach(k => { if (typeof sm[k] === 'boolean') o[k] = sm[k]; });
+    if (sm.ats === 1 || sm.ats === 2) o.ats = sm.ats;
+    const t = sm.ts; o.ts = typeof t === 'number' && isFinite(t) && t > 0 && t < 4e12 ? t : Date.now();
+  } catch (err) { return null; }                                                                    // геттер или Proxy, бросающие исключение, — не пакет
+  return o;
+}
+function ingest(raw) {
+  if (!S.running) return false;
+  const sm = cleanSample(raw);
+  if (!sm) { stats.bad++; return false; }
   if (!leader) { if (lead) lead.beat(); if (!leader) return false; }
-  const now = sm.ts || Date.now();
+  const now = sm.ts;
   if (S.source !== 'hw') toHw(now);
   const thr = ST().thr.all(), H = S.have, dt = Math.min(Math.max((now - hw.last) / 1000, 0.01), 2); hw.last = now;
   if (sm.Ta !== undefined) { S.Ta = sm.Ta; H.Ta = true; }
@@ -582,6 +689,8 @@ function ingest(sm) {
   if (sm.acc !== undefined) { S.acc = sm.acc; H.acc = true; }
   if (sm.vdc !== undefined) { S.vdc = sm.vdc; H.vdc = true; }
   if (sm.soc !== undefined) { S.soc = sm.soc; H.soc = true; }
+  HW_FIELDS.forEach(k => { if (sm[k] !== undefined) hw.seen[k] = now; });
+  expireChannels(now);
   H.S = H.U && H.I; S.S = S.mS = H.S ? SQ3 * S.U * S.I / 1000 : 0;
   if (sm.ats === 1 || sm.ats === 2) { S.in1 = sm.ats === 1 ? 'closed' : 'open'; S.ats = sm.ats === 2 ? 'closed' : 'open'; H.sw = true; }
   if (typeof sm.in1 === 'boolean') { S.in1 = sm.in1 ? 'closed' : 'open'; H.sw = true; }
@@ -594,7 +703,9 @@ function ingest(sm) {
     const gr = core.guardStep(hw, S.guard, raw, S.I, H.I, dt, now, cal(), hold, gOn);                  // допуск — Store.cal.kirTol (по умолчанию 6 К)
     if (gr.flagged && !S.spoofSeen) { S.spoofSeen = true; emit('abai:spoof', { raw, filtered: gr.filtered }); }
     if (!gr.active && now - S.guard.until > 30000) S.spoofSeen = false;
-    S.Tt = hw.est; S.T = gr.out;
+    const ek = core.ekfGate(hw.ek, raw, { I: H.I ? S.I : C.I0, Ta: H.Ta ? S.Ta : C.TAMB, v: H.v ? S.v : 0, dt, tau: C.EKF_TAU }, cal(), plugOn('LWIR-BLIZZARD-FILTER') ? 0.10 : 0.45, S.guard.active);
+    setEkf(ek, raw, now, false);
+    S.Tt = ek.blind ? ek.T : hw.est; S.T = ek.blind ? ek.T : gr.out;       // шоковая заморозка / слепой ИК: температуру считает резерв EKF, а не отсчёт датчика
   }
   /* R_k и RUL — из измерений: ΔP = (T − T_возд) / R_тепл,  R_k = ΔP / I² */
   H.Rk = H.rul = false;
@@ -613,7 +724,7 @@ function ingest(sm) {
   }
   const blackout = H.U && S.U < 5, carrying = blackout;
   if (blackout && !S.alarm.active) raiseAlarm('blackout', now);
-  if (!blackout && S.alarm.active && S.alarm.kind === 'blackout') clearAlarm();
+  if (H.U && !blackout && S.alarm.active && S.alarm.kind === 'blackout') clearAlarm();      // пропавший канал напряжения блэкаут не «снимает»: снимает только измеренное нормальное напряжение
   S.src = blackout ? (S.dgu === 'active' ? 'DGU' : 'LTO') : (S.in1 === 'closed' ? 'IN1' : 'IN2');
   S.vibState = !H.acc ? 'off' : S.acc >= thr.A_max ? 'err' : S.acc >= 0.75 * thr.A_max ? 'warn' : 'ok';
   S.ltoState = carrying && S.dgu !== 'active' ? 'discharge' : S.dgu === 'active' ? 'charge' : 'standby';
@@ -652,7 +763,7 @@ function restartTimer() { clearInterval(timer); timer = 0; if (S.running && lead
 
 /* вход в систему: подхватить существующее состояние подстанции, а не создавать новое */
 function adoptAnchor(a) {
-  adoptSnap(a.s, a.x); unpackSeries(a.h, a.ts); S.ts = a.ts;
+  adoptSnap(a.s, a.x); unpackSeries(a.h, a.ts); S.ts = a.ts; hw.ek = ekSeed();
 }
 function initLeaderState(now, live) {
   if (live) { fresh(); S.running = true; S.source = 'hw'; S.have = allHave(false); haveState = true; return; }         // живое оборудование: подхватывать нечего
@@ -666,13 +777,20 @@ function initFollowerState() {
   const a = readAnchor(); if (a && a.s.source === 'sim' && a.ts >= (haveState ? S.ts : 0)) adoptAnchor(a);
   S.running = true; haveState = true;
 }
+/* Вход. Роль ведущего в серверном режиме приходит ответом сервера (lead.settled), поэтому первое состояние строится ПОСЛЕ него: иначе первое же устройство смены осталось бы
+   «ведомым» без единого ведущего и подстанция висела бы в OFFLINE. Локально роль известна сразу. */
+let starting = false;
 function start() {
-  if (S.running) return;
-  booting = true; S.running = true;
+  if (S.running || starting) return;
+  starting = true;
   const y = SYNC();
   if (y && !unsub) unsub = y.on('plant', onWire);
-  lead = y ? y.lead('plant', { pr: prio, on: onRole }) : null;
-  leader = lead ? lead.is() : true;
+  const mine = lead = y ? y.lead('plant', { pr: prio, on: onRole }) : null;
+  const go = () => { if (!starting || lead !== mine) return; starting = false; leader = mine ? mine.is() : true; boot(); };
+  if (mine && mine.settled) mine.settled.then(go, go); else go();
+}
+function boot() {
+  booting = true; S.running = true;
   if (leader) {
     initLeaderState(Date.now(), !!(HWL() && HWL().isFresh && HWL().isFresh()));
     syncPlugins();
@@ -682,6 +800,7 @@ function start() {
   restartTimer(); persist(true);
 }
 function stop() {
+  starting = false;
   clearInterval(timer); timer = 0;
   if (S.running && leader && S.source === 'sim') persist(true);               // последнее состояние — в якорь: следующий вход (эта или другая вкладка) продолжит с него
   S.running = false;                                                          // раньше, чем lead.stop(): смена роли не должна запускать onRole-логику
@@ -691,17 +810,24 @@ function stop() {
   haveState = true;                                                           // состояние подстанции НЕ сбрасывается: fresh() только при явном сбросе / первом запуске
 }
 
-/* ---------- потоки энергии / данных по рёбрам графа (0…1, знак = направление a→b) ---------- */
+/* ---------- потоки энергии / данных по рёбрам графа ----------
+   Значение — относительная интенсивность 0…1,6; направление a→b (у линий «датчик — узел» граф сам рисует поток В датчик: измеряемая величина входит в него).
+   Силовые линии несут настоящую нагрузку: измеренный ток / номинальный — при росте тока огоньки бегут быстрее и гуще, без тока исчезают (ползунка скорости больше нет).
+   Линии данных — 1, пока датчик на связи и отдаёт отсчёты (граф пускает по огоньку на каждый новый отсчёт); при обрыве связи огоньков нет.
+   Команда АВР — 1 только в окне исполнения команды. Резерв: LTO отдаёт ток при блэкауте и принимает заряд от ДГУ, ДГУ — только пока работает. 0 — по линии ничего не течёт. */
 function flows() {
   const f = {};
   if (S.source === 'none') { TOPO.edges.forEach(e => { f[e.id] = 0; }); return f; }                     // OFFLINE: по линиям ничего не течёт
-  const live = isLive(), via2 = live && S.in1 === 'open' && S.ats === 'closed', p1 = live && S.in1 === 'closed', dgu = S.dgu === 'active', blk = S.have.U ? S.U < 5 : false, ina = S.link.ina;
-  f.e_in1_joint = p1 ? 1 : 0; f.e_joint_bus1 = p1 ? 1 : 0;
-  f.e_in2_bus2 = live ? (via2 ? 1 : 0.14) : 0; f.e_bus2_ats = via2 ? 1 : 0; f.e_ats_bus1 = via2 ? 1 : 0;
-  f.e_ir_joint = S.have.T ? 0.4 : 0; f.e_cur_bus1 = ina ? 0.4 : 0; f.e_vib_bus1 = S.have.acc ? 0.35 : 0;
-  f.e_ir_core = S.have.T ? 0.55 : 0; f.e_cur_core = ina ? 0.55 : 0; f.e_vib_core = S.have.acc ? 0.5 : 0;
-  f.e_core_ats = Date.now() < S.cmdUntil ? 1 : 0.05;
-  f.e_lto_core = blk ? 1 : 0.12; f.e_lto_ats = blk ? 0.6 : 0; f.e_dgu_lto = dgu ? 1 : (S.dgu === 'starting' ? 0.4 : 0); f.e_dgu_bus1 = dgu ? 0.8 : 0;
+  const live = isLive(), via2 = live && S.in1 === 'open' && S.ats === 'closed', p1 = live && S.in1 === 'closed', dgu = S.dgu === 'active', ina = S.link.ina, lto = S.ltoState;
+  const load = Math.min(1.6, Math.max(0.12, (Number.isFinite(S.mI) ? S.mI : C.I0) / C.I0));
+  f.e_in1_joint = f.e_joint_bus1 = p1 ? load : 0;
+  f.e_in2_bus2 = f.e_bus2_ats = f.e_ats_bus1 = via2 ? load : 0;
+  f.e_ir_joint = f.e_ir_core = S.have.T ? 1 : 0;
+  f.e_cur_bus1 = f.e_cur_core = ina ? 1 : 0;
+  f.e_vib_bus1 = f.e_vib_core = S.have.acc ? 1 : 0;
+  f.e_core_ats = Date.now() < S.cmdUntil ? 1 : 0;
+  f.e_lto_core = lto === 'discharge' ? 1 : lto === 'charge' ? 0.5 : 0; f.e_lto_ats = lto === 'discharge' ? 0.6 : 0;
+  f.e_dgu_lto = dgu ? 1 : (S.dgu === 'starting' ? 0.4 : 0); f.e_dgu_bus1 = dgu ? 0.8 : 0;
   return f;
 }
 const alarmNode = () => (S.alarm.active ? (S.alarm.kind === 'blackout' ? 'bus1' : 'joint') : '');
@@ -716,10 +842,12 @@ g.addEventListener('abai:sensors', () => { boundCache = null; });
 g.addEventListener('abai:pinncal', () => { hw.rk = null; });                                                    // новые коэффициенты: оценка R_пер пересчитывается заново, без «хвоста» старой калибровки
 g.addEventListener('pagehide', () => { try { if (leader && S.running) persist(true); } catch (err) { /* ok */ } });
 g.addEventListener('abai:hw', e => {
-  const d = e.detail || {}; if (!S.running) return;
-  if (d.type === 'sample') ingest(d.sample);
-  else if (d.type === 'stale') lostHw();
-  else if (d.type === 'state' && (d.state === 'idle' || d.state === 'error')) lostHw();
+  const d = e.detail; if (!S.running || !d || typeof d !== 'object') return;
+  try {
+    if (d.type === 'sample') ingest(d.sample);
+    else if (d.type === 'stale') lostHw();
+    else if (d.type === 'state' && (d.state === 'idle' || d.state === 'error')) lostHw();
+  } catch (err) { stats.bad++; }
 });
 if (PH()) PH().onResult(onPluginResult);
 g.PINN = { C, TOPO, state: () => S, series: k => series[k] || { t: [], v: [], r: [] }, packets: () => packets.slice(), flows, alarmNode, pluginErrors: () => pluginErr,

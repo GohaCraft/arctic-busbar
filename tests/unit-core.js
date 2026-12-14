@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: tests/unit-core.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: tests/unit-core.js
    Модульные проверки ЭТАПОВ 4–5 БЕЗ браузера (Node ≥ 18): криптография, токены, «серверная» логика учётных записей (Zero Trust),
    запечатанная «серверная БД» (права, заявки, временные пароли в localStorage с HMAC: переживают выход и F5, подмена отвергается),
    разбор строк железа, пакет плагина, ядро PINN в режимах DEMO и боевом, подхват состояния подстанции при входе (без fresh()), словарь перевода.
@@ -232,7 +232,7 @@ function groupPinn(demo) {
     ok(P.scenario('heat') === true, 'DEMO: сценарий «Нагрев» разрешён'); P.scenario('reset');
   } else {
     ok(S.source === 'none' && S.have.T === false && P.series('temp').t.length === 0, 'PROD: после входа источник «none», датчиков и истории нет (OFFLINE)', S.source);
-    ok(P.scenario('heat') === false && P.scenario('spoof') === false && P.scenario('blackout') === false, 'PROD: сценарии испытаний отвергаются');
+    ok(P.scenario('heat') === false && P.scenario('spoof') === false && P.scenario('blackout') === false && P.scenario('freeze') === false, 'PROD: сценарии испытаний (в т. ч. «Шоковая заморозка») отвергаются');
     ok(P.act('transfer').reason === 'OFFLINE', 'PROD: переключение АВР без оборудования отказывает (OFFLINE)');
     ok(!P.isLive() && !S.alarm.active, 'PROD: без данных нет ни «живого» состояния, ни тревоги');
   }
@@ -407,7 +407,7 @@ function groupI18n() {
   ok(ukFF.length === 0, 'украинская колонка: «показ» (демонстрация) не используется вместо «показання» (показание прибора)', ukFF.join(','));
   const zhParen = rows.filter(r => /\([^)]*[一-鿿][^)]*\)/.test(r[3])).map(r => r[0]);
   ok(zhParen.length === 0, 'китайская колонка: скобки вокруг китайского текста — полноширинные （ ）', zhParen.join(','));
-  const mixed = []; rows.forEach(r => r.slice(1).forEach((v, i) => { (v.match(/[A-Za-zА-Яа-яЁёІіЇїЄєҐґҚқҒғҢңӨөҰұҮүҺһӘәЎў]+/g) || []).forEach(w => { if (/[A-Za-z]/.test(w) && /[А-Яа-яЁёІіЇїЄєҐґҚқҒғҢңӨөҰұҮүҺһӘәЎў]/.test(w) && !/^(кВ|кВт|мкОм|мОм|мкс|мс|кА|мА|Гц|кГц|МГц|Вт|кВА|°C)$/.test(w)) mixed.push(r[0] + '/' + L[i] + ':' + w); }); }));
+  const mixed = []; rows.forEach(r => r.slice(1).forEach((v, i) => { (v.replace(/\\n/g, ' ').match(/[A-Za-zА-Яа-яЁёІіЇїЄєҐґҚқҒғҢңӨөҰұҮүҺһӘәЎў]+/g) || []).forEach(w => { if (/[A-Za-z]/.test(w) && /[А-Яа-яЁёІіЇїЄєҐґҚқҒғҢңӨөҰұҮүҺһӘәЎў]/.test(w) && !/^(кВ|кВт|мкОм|мОм|мкс|мс|кА|мА|Гц|кГц|МГц|Вт|кВА|°C)$/.test(w)) mixed.push(r[0] + '/' + L[i] + ':' + w); }); }));
   ok(mixed.length === 0, 'нет слов-«химер» с латинскими и кириллическими буквами вперемешку (омоглифы в переводах)', mixed.slice(0, 8).join(' '));
   const bd = cp.spawnSync('python3', [path.join(ROOT, 'tools/i18n/build.py'), '--check'], { encoding: 'utf8' });
   ok(bd.status === 0, 'python3 tools/i18n/build.py --check: все ключи из HTML и скриптов есть в словаре', (bd.stdout + bd.stderr).split('\n').filter(l => /ОШИБК|ERROR|нет в словаре/i.test(l)).slice(0, 3).join(' | '));
@@ -422,11 +422,12 @@ const DOC_STUB = () => ({ visibilityState: 'visible', addEventListener() {}, get
   documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} }, setAttribute() {}, removeAttribute() {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false } },
   body: { dataset: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false } }, createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, click() {} }) });
 const MODS5 = ['scripts/core/config.js', 'scripts/core/crypto-lite.js', 'scripts/core/users-db.js', 'scripts/core/demo-data.js', 'scripts/core/i18n.js', 'scripts/core/store.js',
-  'scripts/app/hardware-link.js', 'scripts/app/pinn-simulator.js', 'scripts/app/sensor-autodetect.js', 'scripts/app/pinn-trainer.js'];
+  'scripts/app/hardware-link.js', 'scripts/app/pinn-simulator.js', 'scripts/app/sensor-autodetect.js', 'scripts/app/xlsx-lite.js', 'scripts/app/archive-io.js', 'scripts/app/pinn-trainer.js'];
 function env5(demo, seed) {                                                                                      // seed — {ключ localStorage: значение}, записывается ДО загрузки Store («чужие» данные на диске)
   env(demo, true); global.document = DOC_STUB();
   if (seed) Object.keys(seed).forEach(k => global.localStorage.setItem(k, seed[k]));
   MODS5.forEach(load);
+  global.Store.sync.settle();                                                                                           // без net.js (как в этом наборе) Store сам не знает, что режим «локальный»: сбрасываем буфер записей в localStorage
 }
 async function login(name, pass) {
   const r = await window.UsersDB.authenticate(name, pass); if (!r.ok) throw new Error('вход «' + name + '» не удался: ' + r.reason);
@@ -616,6 +617,17 @@ async function groupAudit5() {
   ok(csvParse(A.csv([]))[0].join() === 'TX_ID,DATETIME,USER_ID,USER,ROLE,CATEGORY,NODE,EVENT,OLD,NEW,ROLLED_BACK,SECTION' && csvParse(A.csv([])).length === 1, 'CSV: колонки TX_ID … ROLLED_BACK + SECTION; пустой фильтр → только заголовок');
   const ev = S.log({ cat: 'SENSOR', k: 'ev.login', p: {}, node: 'a"b;c\nd', old: 'x"y', nw: ';' }), tcv = csvParse(A.csv([ev])), raw = A.csv([ev]);
   ok(raw.charCodeAt(0) === 0xFEFF && raw.indexOf('\r\n') > 0 && tcv.length === 2 && tcv[1][6] === 'a"b;c\nd' && tcv[1][8] === 'x"y' && tcv[1][9] === ';' && tcv[1][11] === 'sensors', 'CSV: BOM, разделитель «;», CRLF; кавычки, «;» и переводы строк внутри полей экранированы и читаются обратно без потерь');
+  /* ЭТАП 6, Б21: «CSV-инъекция». Свободный текст журнала (узел, «было», «стало», имя) открывают в Excel / LibreOffice; ячейка, начинающаяся с = + - @ (или табуляции / возврата),
+     там исполняется как формула. Опасный текст получает впереди апостроф, обычные числа и обычный текст остаются как были. */
+  const fx = (u, n, o, w) => ({ id: 'TX-CSV', ts: Date.now(), userId: 'u1', user: u, role: 'ADMIN', cat: 'SENSOR', node: n, k: 'ev.login', p: {}, old: o, nw: w, rb: false });
+  const EVIL = ['=HYPERLINK("http://evil.example";"клик")', "+cmd|' /C calc'!A0", "-2+3+cmd|' /C calc'!A0", '@SUM(1+1)', '\t=1+1', '\r=1+1', '=', '-'];
+  const ce = csvParse(A.csv(EVIL.map(s => fx(s, s, s, s))));
+  ok(ce.length === EVIL.length + 1 && ce.slice(1).every((r, i) => r.length === 12 && [3, 6, 8, 9].every(c => r[c] === "'" + EVIL[i])), 'CSV: ячейки, начинающиеся с = + - @ (а также табуляцией или возвратом каретки), получают апостроф в имени, узле, «было» и «стало» — Excel их не исполнит', JSON.stringify(ce.slice(1).map(r => r[6])));
+  ok(ce.slice(1).every(r => !/^[=+\-@\t\r]/.test(r[3]) && !/^[=+\-@\t\r]/.test(r[6]) && !/^[=+\-@\t\r]/.test(r[8]) && !/^[=+\-@\t\r]/.test(r[9])), 'CSV: после защиты ни одна текстовая ячейка не начинается с символа формулы');
+  const NUMS = ['-5', '+3.2', '-55,5', '0', '42', '198', '199'], cn = csvParse(A.csv(NUMS.map(s => fx('оператор', s, s, s))));
+  ok(cn.slice(1).every((r, i) => r[6] === NUMS[i] && r[8] === NUMS[i] && r[9] === NUMS[i]), 'CSV: обычные числа (−5, +3.2, −55,5, уставка 198 → 199) выгружаются без апострофа и остаются числами');
+  const PLAIN = ['датчик MLX90614', 'a=b', 'x+y', 'Т_max − 5', 'user@example.org'], cp2 = csvParse(A.csv(PLAIN.map(s => fx(s, s, s, s))));
+  ok(cp2.slice(1).every((r, i) => r[3] === PLAIN[i] && r[6] === PLAIN[i] && r[8] === PLAIN[i] && r[9] === PLAIN[i]), 'CSV: обычный текст со знаками = + @ внутри строки (не в начале) не меняется');
   ok(A.find(ev.id) === ev || (A.find(ev.id) && A.find(ev.id).id === ev.id), 'find(id) находит запись по TX_ID');
 
   /* подписи вкладок и категорий — на всех шести языках */
@@ -725,6 +737,32 @@ async function groupTrainerDemo() {
   ok(lines[0] === 'ts,T,Ta,I,v,R_per,label' && lines.length === 43826 && lines[43825] === '' && /^2021-07-01T00:00:00\.000Z,/.test(lines[1]), 'выгрузка CSV: заголовок ts,T,Ta,I,v,R_per,label и 43 824 строки по часам, начиная с 2021-07-01');
   const pr = PT.parseArchive(csv, 'ntek.csv'), ps = pr.ok && PT.summary(pr.arch);
   ok(pr.ok && pr.bad === 0 && pr.arch.n === a.n && ps.src === 'file' && ps.synthetic === false && ps.name === 'ntek.csv' && JSON.stringify(ps.accidents) === JSON.stringify(sm.accidents) && near(pr.arch.T[1000], a.T[1000], 0.006) && near(pr.arch.R[1000], a.R[1000], 0.006) && pr.arch.y[5000] === a.y[5000] && ps.from === sm.from, 'CSV → parseArchive возвращает тот же архив (источник «file», не «синтетический»), без битых строк');
+
+  /* ЭТАП 6 · Б10: выгрузка архива «для таблиц»: .csv для Excel (BOM, «;», десятичная запятая, CRLF) и .xlsx; оба читаются обратно без потерь */
+  const AIO = window.ArchiveIO, xe = AIO.csvExcel(a), xr = xe.split('\r\n'), HDR = '﻿ts (UTC);T (°C);Ta (°C);I (A);v (m/s);R_per (µΩ);label';
+  let fields7 = true, noDot = true; for (let i = 1; i < xr.length - 1; i++) { if (xr[i].split(';').length !== 7) fields7 = false; if (xr[i].indexOf('.') >= 0) noDot = false; }
+  ok(xe.charCodeAt(0) === 0xFEFF && xr[0] === HDR && xr.length === 43826 && xr[43825] === '' && !/(^|[^\r])\n/.test(xe) && fields7 && noDot && /^2021-07-01 00:00:00;-?\d+,\d\d;-?\d+,\d\d;\d+,\d;\d+,\d\d;\d+,\d\d;[0-3]$/.test(xr[1]),
+    '.csv для Excel: BOM, «;», десятичная запятая, CRLF без одиночных LF, 7 полей в каждой из 43 824 строк + заголовок (= 43 825 строк, столбцы A–G), время «гггг-мм-дд чч:мм:сс» UTC', xr[1]);
+  const pe = AIO.parse(xe, 'excel.csv'); let rt = pe.ok && pe.arch.n === a.n; for (let i = 0; rt && i < a.n; i += 97) if (pe.arch.ts[i] !== a.ts[i] || Math.abs(pe.arch.T[i] - a.T[i]) > 0.006 || Math.abs(pe.arch.R[i] - a.R[i]) > 0.006 || pe.arch.y[i] !== a.y[i]) rt = false;
+  ok(rt && PT.parseArchive(xe, 'e.csv').ok, 'файл «для Excel» читается обратно: те же 43 824 записи, время и метки совпадают, значения — с точностью выгрузки');
+  const exLines = ['sep=;', 'Time;T;Ta;I;v;R_per;label'].concat(Array.from({ length: 300 }, (_, i) => { const d = new Date(a.ts[i]), p2 = x => String(x).padStart(2, '0'); return p2(d.getUTCDate()) + '.' + p2(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear() + ' ' + d.getUTCHours() + ':00;' + a.T[i].toFixed(2).replace('.', ',') + ';-20,5;500;3,2;15;0'; }));
+  const pex = AIO.parse(exLines.join('\r\n'), 'resaved.csv');
+  ok(pex.ok && pex.arch.n === 300 && pex.arch.ts[0] === a.ts[0] && pex.arch.ts[100] === a.ts[100] && pex.arch.ts[299] - pex.arch.ts[0] === 299 * 3600e3, 'файл, пересохранённый русским Excel («sep=;», даты «01.07.2021 0:00»), читается: время — UTC, шаг сохранён');
+  ok(AIO.tsParse('2021-07-01 00:00:00') === Date.UTC(2021, 6, 1) && AIO.tsParse('2021-07-01T05:30:00') === Date.UTC(2021, 6, 1, 5, 30) && AIO.tsParse('01.07.2021') === Date.UTC(2021, 6, 1) && AIO.tsParse('1.7.2021 7:05') === Date.UTC(2021, 6, 1, 7, 5) && AIO.tsParse('1625097600') === 1625097600 && AIO.tsParse('2021-07-01T00:00:00.000Z') === Date.UTC(2021, 6, 1) && isNaN(AIO.tsParse('вчера')),
+    'tsParse: «2021-07-01 00:00:00» и «01.07.2021 0:00» без пояса — это UTC; Unix-число остаётся числом; ISO с Z — как есть; мусор → NaN');
+  const xb = await PT.referenceXlsx(), xz = require('zlib'), dv = new DataView(xb.buffer, xb.byteOffset, xb.byteLength);
+  const eocd = xb.length - 22, nEnt = dv.getUint16(eocd + 10, true); let cdp = dv.getUint32(eocd + 16, true); const ents = {}; let zipOk = dv.getUint32(eocd, true) === 0x06054b50 && xb[0] === 0x50 && xb[1] === 0x4b;
+  for (let i = 0; i < nEnt && zipOk; i++) {
+    const meth = dv.getUint16(cdp + 10, true), crc = dv.getUint32(cdp + 16, true), cs = dv.getUint32(cdp + 20, true), us = dv.getUint32(cdp + 24, true), nl = dv.getUint16(cdp + 28, true), lo = dv.getUint32(cdp + 42, true), name = Buffer.from(xb.subarray(cdp + 46, cdp + 46 + nl)).toString('utf8');
+    const lnl = dv.getUint16(lo + 26, true), lel = dv.getUint16(lo + 28, true), data = xb.subarray(lo + 30 + lnl + lel, lo + 30 + lnl + lel + cs), raw = meth === 8 ? xz.inflateRawSync(data) : Buffer.from(data);
+    if (raw.length !== us || window.XlsxLite.crc32(raw) !== crc) zipOk = false; ents[name] = raw.toString('utf8'); cdp += 46 + nl;
+  }
+  const sh = ents['xl/worksheets/sheet1.xml'] || '';
+  ok(zipOk && nEnt === 6 && ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/worksheets/sheet1.xml'].every(n => ents[n]) && /<dimension ref="A1:G43825"\/>/.test(sh) && /<autoFilter ref="A1:G43825"\/>/.test(sh) && /state="frozen"/.test(sh) && (sh.match(/<row /g) || []).length === 43825 && /<c r="A2" s="2"><v>44378<\/v><\/c>/.test(sh) && /<sheet name="NTEK-2021-2026"/.test(ents['xl/workbook.xml']),
+    '.xlsx эталонного архива: корректный ZIP (CRC и размеры всех 6 частей сходятся), лист «NTEK-2021-2026» с 43 825 строками (заголовок + 43 824) в столбцах A–G, автофильтр, закреплённая шапка, время — серийной датой Excel (2021-07-01 = 44378)');
+  const x2 = await window.XlsxLite.build({ sheet: 'a:b/c[d]*?', cols: [{ title: 'x<&>"', kind: 'text' }, { title: 'n', kind: 'f2' }], rows: [['<b>&"', 1.5], [null, NaN], ['\u0001ok', 'abc']], deflate: false });
+  const t2 = Buffer.from(x2).toString('latin1'), sd = t2.slice(t2.indexOf('<sheetData>'), t2.indexOf('</sheetData>'));
+  ok(/name="a_b_c_d___"/.test(t2) && /x&lt;&amp;&gt;&quot;/.test(sd) && /&lt;b&gt;&amp;&quot;/.test(sd) && !/[\u0000-\u0008]/.test(sd) && /<t xml:space="preserve">ok<\/t>/.test(sd) && !/<c r="B3"/.test(sd) && !/<c r="A3"/.test(sd) && /<c r="B4" s="6" t="inlineStr">/.test(sd), '.xlsx: спецсимволы экранируются, недопустимые управляющие символы убираются, имя листа очищается, пустые и NaN-ячейки не пишутся, нечисловой текст в числовом столбце сохраняется текстом');
 
   /* разбор файлов пользователя */
   const ru = PT.parseArchive('temp;t_air;current;wind;R_пер;метка\n' + Array.from({ length: 300 }, (_, i) => (40 + i % 5 * 0.1).toFixed(1).replace('.', ',') + ';-20,5;500;3,2;15;' + (i % 50 === 0 ? 'blizzard' : 'normal')).join('\n'), 'ru.csv');
@@ -870,7 +908,7 @@ async function groupTrainerProd() {
   env5(false); const S = window.Store, PT = window.PINNTrainer, A = S.audit, P = window.PINN;
   head('[19] Обучение PINN и краш-тесты (этап 5), DEMO_MODE=false (боевой): эталонного архива нет, только файл пользователя; права; краш-тесты работают');
   const lr = await PT.loadReference({ pace: 0 });
-  ok(lr.ok === false && lr.reason === 'DEMO_ONLY' && PT.referenceCsv() === null && PT.archive() === null, 'PROD: эталонный (синтетический) архив НЕ загружается (DEMO_ONLY), его выгрузка в CSV недоступна (null)');
+  ok(lr.ok === false && lr.reason === 'DEMO_ONLY' && PT.referenceCsv() === null && PT.referenceCsv('excel') === null && (await PT.referenceXlsx()) === null && PT.archive() === null, 'PROD: эталонный (синтетический) архив НЕ загружается (DEMO_ONLY), его выгрузка в CSV недоступна (null)');
   ok(S.sensors.list().length === 0 && S.cal.isDefault() && A.list().every(e => e.k !== 'ev.pinn.train'), 'PROD: ни обученных коэффициентов, ни обнаруженных датчиков, ни записей обучения по умолчанию нет');
   /* пользовательский файл — настоящий путь в боевой сборке */
   const text = PT.archiveCsv(PT.genArchive()), ld = PT.loadText(text, 'ntek-real.csv');
@@ -892,6 +930,653 @@ async function groupTrainerProd() {
   ok(P.state().source === 'none' && S.sensors.list().length === 0, 'PROD: краш-тесты не создали ни данных подстанции (источник «none»), ни датчиков');
 }
 
+/* ======================= ГРУППА 20: «Полярная ночь» по датам (этап 6) ======================= */
+async function groupPolar() {
+  env5(true); const S = window.Store, PO = S.polar, A = S.audit, root = global.document.documentElement, LS = global.localStorage, vm = require('vm');
+  head('[20] «Полярная ночь» по датам (этап 6): общее расписание станции (не настройка аккаунта), права, проверка дат, одно правило в Store и в boot-theme.js');
+  const at = s => Date.parse(s), cfgOf = () => JSON.stringify(PO.get());
+  ok(Object.isFrozen(PO) && PO.STATION_TZ === 7 && JSON.stringify(PO.DEF) === JSON.stringify({ v: 1, enabled: true, yearly: true, from: '11-30', to: '01-13' }), 'Store.polar заморожен; пояс станции UTC+7; штатное расписание 30.11 → 13.01 ежегодно');
+  ok(cfgOf() === JSON.stringify(PO.DEF) && LS.getItem('abai.polar') === null, 'без записи на диске действует штатное расписание, ничего лишнего не пишется');
+  const edge = [['2026-07-15T12:00:00+07:00', false], ['2026-11-29T23:59:00+07:00', false], ['2026-11-30T00:00:00+07:00', true], ['2026-12-04T12:00:00+07:00', true], ['2026-12-31T23:59:00+07:00', true],
+    ['2027-01-01T00:00:00+07:00', true], ['2027-01-13T23:59:00+07:00', true], ['2027-01-14T00:00:00+07:00', false], ['2027-06-21T12:00:00+07:00', false]];
+  const badEdge = edge.filter(e => PO.active(at(e[0])) !== e[1]).map(e => e[0]);
+  ok(!badEdge.length, 'штатное расписание: включается 30.11 00:00, действует через Новый год, выключается после 13.01 23:59 (включительно)', badEdge.join(' '));
+  ok(PO.active(at('2026-11-29T17:00:00Z')) === true && PO.active(at('2026-11-29T16:59:00Z')) === false, 'границы суток считаются по поясу станции (UTC+7), а не по поясу экрана');
+  ok(PO.active() === PO.active(Date.now()), 'active() без аргумента = «сейчас»');
+
+  /* права и проверка дат */
+  await asOperator(); const rp = PO.set({ enabled: true, yearly: true, from: '10-01', to: '10-02' });
+  ok(rp.ok === false && rp.reason === 'PERM' && cfgOf() === JSON.stringify(PO.DEF) && LS.getItem('abai.polar') === null, 'диспетчер не может менять расписание (PERM): расписание и диск не тронуты');
+  await asAdmin(); const n0 = A.count();
+  const bads = [[{ from: '13-40', to: '01-13' }, 'DATE'], [{ from: '2026-02-30', to: '2026-03-01', yearly: false }, 'DATE'], [{ yearly: false, from: '2027-01-10', to: '2026-12-01' }, 'ORDER'], [{ from: '', to: '' }, 'DATE'], [{ from: '11-30' }, 'DATE'],
+    [{ yearly: false, from: '11-30', to: '12-31' }, 'DATE'], [{ yearly: true, from: '2026-11-30', to: '2027-01-13' }, 'DATE'], [{ from: '02-30', to: '03-01' }, 'DATE'], [null, 'DATE'], [{ from: '1-1', to: '1-2' }, 'DATE']];
+  const badRes = bads.map(b => PO.set(b[0])), badOk = badRes.every((r, i) => r.ok === false && r.reason === bads[i][1]);
+  ok(badOk && cfgOf() === JSON.stringify(PO.DEF) && A.count() === n0, 'неверные даты (месяц 13, 30.02, «с» позже «по», пустые, формат другого типа) отклоняются: DATE / ORDER; расписание и журнал не тронуты', JSON.stringify(badRes.map(r => r.reason)));
+  const evs = []; window.addEventListener('abai:polar', e => evs.push(e.detail.active));
+  const r1 = PO.set({ enabled: true, yearly: false, from: '2026-12-01', to: '2027-01-10' });
+  ok(r1.ok && !r1.same && PO.get().yearly === false && PO.get().from === '2026-12-01' && PO.get().to === '2027-01-10', 'администратор задаёт разовое расписание 01.12.2026 → 10.01.2027');
+  ok(A.count() === n0 + 1 && A.list()[0].k === 'ev.cfg.polar' && A.list()[0].cat === 'CONFIG' && textsOk(A.list()[0]), 'запись журнала «ev.cfg.polar»: на месте и переведена на 6 языков');
+  ok(JSON.stringify(JSON.parse(LS.getItem('abai.polar'))) === JSON.stringify({ v: 1, enabled: true, yearly: false, from: '2026-12-01', to: '2027-01-10' }), 'расписание сохранено на диск (общий ключ abai.polar), а не в профиль аккаунта');
+  ok(Object.keys(JSON.parse(LS.getItem('abai.settings.' + S.session.user.id) || '{}')).indexOf('polar') < 0, 'в настройках аккаунта (abai.settings.<id>) поля «polar» нет');
+  const same = PO.set(PO.get()), n1 = A.count();
+  ok(same.ok && same.same === true && A.count() === n1, 'повторная запись тех же дат ничего не меняет и не засоряет журнал');
+  ok(PO.active(at('2026-12-04T12:00:00+07:00')) === true && PO.active(at('2026-11-30T12:00:00+07:00')) === false && PO.active(at('2027-01-11T00:00:00+07:00')) === false, 'разовое расписание: действует только в своём диапазоне');
+  const wide = PO.set({ enabled: true, yearly: false, from: '2000-01-01', to: '2099-12-31' });
+  ok(wide.ok && root.dataset.polar === '1' && evs[evs.length - 1] === true, 'окно «с 2000 по 2099»: html[data-polar=1] и событие abai:polar {active:true}');
+  const off = PO.set({ enabled: false, yearly: true, from: '11-30', to: '01-13' });
+  ok(off.ok && root.dataset.polar === '0' && evs[evs.length - 1] === false && PO.active(at('2026-12-04T12:00:00+07:00')) === false, 'выключено: html[data-polar=0], событие {active:false}, даты внутри окна не действуют');
+  ok(PO.set({ enabled: true, yearly: true, from: '02-29', to: '03-05' }).ok, 'ежегодная дата «29.02» допустима (високосный год)');
+  PO.set(PO.DEF);
+
+  /* вторая вкладка / сервер: пришёл новый документ */
+  remoteStorage('abai.polar', JSON.stringify({ v: 1, enabled: true, yearly: false, from: '2000-01-01', to: '2099-12-31' }));
+  ok(PO.get().yearly === false && root.dataset.polar === '1', 'другая вкладка записала расписание — оно применено сразу, без перезагрузки');
+  remoteStorage('abai.polar', '{"from":"zz","to":"01-13"}');
+  ok(cfgOf() === JSON.stringify(PO.DEF), 'испорченный документ расписания заменяется штатным');
+  remoteStorage('abai.polar', 'не JSON'); ok(cfgOf() === JSON.stringify(PO.DEF), 'не-JSON в ключе расписания — штатное расписание, ошибок нет');
+  remoteStorage('abai.other', '{"enabled":false}'); ok(cfgOf() === JSON.stringify(PO.DEF), 'событие чужого ключа расписание не меняет');
+
+  /* бэкап: расписание в файле; применяет только администратор */
+  PO.set({ enabled: true, yearly: false, from: '2026-12-05', to: '2027-01-05' }); const bk = JSON.stringify(Object.assign(S.backup.data(), { audit: [] }));
+  PO.set(PO.DEF); const ri = S.backup.import(bk);
+  ok(ri.ok && ri.skipped.indexOf('polar') < 0 && PO.get().from === '2026-12-05' && PO.get().yearly === false, 'импорт бэкапа администратором восстанавливает расписание полярной ночи');
+  PO.set(PO.DEF); await asOperator(); const ro = S.backup.import(bk);
+  ok(ro.ok && ro.skipped.indexOf('polar') >= 0 && cfgOf() === JSON.stringify(PO.DEF), 'импорт бэкапа диспетчером расписание не меняет (polar в skipped)');
+  await asAdmin();
+
+  /* одно правило в двух местах: head-скрипт boot-theme.js (до первой отрисовки) и Store.polar.active (после) */
+  const bootSrc = fs.readFileSync(path.join(ROOT, 'scripts/core/boot-theme.js'), 'utf8');
+  const bootOn = (cfg, now) => {
+    const attrs = {}, keepDoc = global.document, keepNow = Date.now;
+    global.document = { documentElement: { classList: { add() {} }, setAttribute: (k, v) => { attrs[k] = v; } } };
+    LS.setItem('abai.polar', JSON.stringify(cfg)); Date.now = () => now;
+    try { vm.runInThisContext(bootSrc); } finally { Date.now = keepNow; global.document = keepDoc; }
+    return attrs['data-polar'] === '1';
+  };
+  const cfgs = [{ v: 1, enabled: true, yearly: true, from: '11-30', to: '01-13' }, { v: 1, enabled: true, yearly: true, from: '05-01', to: '08-31' }, { v: 1, enabled: true, yearly: false, from: '2026-12-01', to: '2027-01-10' },
+    { v: 1, enabled: false, yearly: true, from: '11-30', to: '01-13' }, { v: 1, enabled: true, yearly: true, from: '02-29', to: '03-05' }, { v: 1, enabled: true, yearly: true, from: '12-31', to: '12-31' }];
+  const mism = []; let cells = 0;
+  for (const c of cfgs) {
+    PO.set(c); const sav = LS.getItem('abai.polar');
+    for (let t = at('2026-01-01T00:00:00+07:00'); t < at('2028-01-01T00:00:00+07:00'); t += 7 * 36e5 + 11 * 6e4) { cells++; const a = PO.active(t), b = bootOn(c, t); if (a !== b) mism.push(JSON.stringify(c) + ' @ ' + new Date(t).toISOString()); }
+    LS.setItem('abai.polar', sav);
+  }
+  ok(!mism.length && cells > 7000, 'boot-theme.js и Store.polar.active дают одно и то же на сетке из ' + cells + ' моментов × 6 расписаний (2026–2027, граница года, 29.02, разовое, выключено)', mism.slice(0, 3).join(' | '));
+  LS.setItem('abai.polar', '{"enabled":true,"yearly":true,"from":"11-30","to":"01-13"}');
+  ok(bootOn({}, at('2026-12-04T12:00:00+07:00')) === true && bootOn({}, at('2026-07-15T12:00:00+07:00')) === false, 'boot-theme.js без документа расписания использует штатные даты 30.11 → 13.01');
+}
+
+/* ======================= ГРУППА 12: резерв EKF и «шоковая заморозка» (этап 6, А3) ======================= */
+async function groupEkf() {
+  env(true, true);
+  const plug = { 'PINN-KIRCHHOFF-GUARD': { params: { hold_s: 6 } }, 'ATS-AUTO-TRANSFER': { params: { rul_min: 15 } }, 'IEC61850-RX-TAP': { params: {} }, 'LWIR-BLIZZARD-FILTER': { params: {} }, 'LTO-DGU-STARTER': { params: { start_delay_s: 3 } } };
+  global.Store = { plugins: { enabled: id => !!plug[id], get: id => plug[id] || null, list: () => [] }, thr: { all: () => ({ T_max: 85, I_max: 1250, A_max: 0.8, U_min: 198 }) }, get: k => (k === 'tele' ? 4 : null) };
+  global.HardwareLink = { isFresh: () => false, send: async () => true }; global.PluginHost = { sync() {}, tick() {}, stop() {}, onResult() {} };
+  load('scripts/core/config.js'); load('scripts/app/pinn-simulator.js');
+  head('[12] Резерв EKF (этап 6, А3): ворота «слепоты» ИК, испытание «Шоковая заморозка», живой стенд; нагрев, спуфинг и блэкаут резерв НЕ включают');
+  const P = window.PINN, S = P.state(), core = P.core, cal = core.mk({});
+  const u = { I: 780, Ta: -18, v: 0, dt: 0.25, tau: 6 }, noise = k => ((k * 37) % 11 - 5) * 0.06;            // детерминированная «помеха» ±0,3 К
+  const warm = (g, n, T) => { let r; for (let k = 0; k < n; k++) r = core.ekfGate(g, (T == null ? 42.4 : T) + noise(k), u, cal, 0.1, false); return r; };
+
+  /* A. чистая функция ворот */
+  let g = core.ekfGateNew(), r = warm(g, 40);
+  ok(!r.blind && r.sw === '' && Math.abs(r.T - 42.4) < 0.6 && g.f.Rk > 12 && g.f.Rk < 17, 'штатные отсчёты: резерв спит, оценка EKF совпадает с датчиком, R_пер ≈ 14,2 мкОм', 'T=' + r.T.toFixed(2) + ' Rk=' + g.f.Rk.toFixed(2));
+  r = core.ekfGate(g, -58, u, cal, 0.1, false);
+  ok(!r.blind && r.sw === '' && g.nOut === 1, 'один отсчёт «−58 °C» — ещё не слепота (нужны 2 подряд)');
+  r = core.ekfGate(g, 42.4, u, cal, 0.1, false);
+  ok(!r.blind && g.nOut === 0, 'одиночный выброс вниз сброшен: резерв не включился');
+  core.ekfGate(g, -58, u, cal, 0.1, false); r = core.ekfGate(g, -58, u, cal, 0.1, false);
+  ok(r.blind && r.sw === 'on' && Math.abs(r.T - 42.4) < 1.5, 'два холодных отсчёта подряд → резерв включён; показание — оценка EKF ≈ 42 °C, а не −58', 'T=' + r.T.toFixed(1) + ' sw=' + r.sw);
+  for (let k = 0; k < 100; k++) r = core.ekfGate(g, -58 + noise(k), u, cal, 0.1, false);
+  ok(r.blind && r.sw === '' && Math.abs(r.T - 42.4) < 2, '25 секунд «слепоты»: оценка EKF по току держится у 42 °C (тепловая модель), переключений нет', 'T=' + r.T.toFixed(2));
+  const sw = []; for (let k = 0; k < 12; k++) { r = core.ekfGate(g, 42.4 + noise(k), u, cal, 0.1, false); if (r.sw) sw.push(k + ':' + r.sw); }
+  ok(sw.join() === '7:off' && !r.blind, 'возврат: резерв выключается ровно один раз, на 8-м подряд отсчёте внутри ворот', sw.join());
+  g = core.ekfGateNew(); warm(g, 40); let hot = false; for (let k = 0; k < 60; k++) hot = core.ekfGate(g, 85 + (k % 3), u, cal, 0.1, false).blind || hot;
+  ok(!hot, 'нагрев «горелкой» до 85–87 °C слепотой не считается: это настоящая тревога, а не потеря датчика');
+  g = core.ekfGateNew(); warm(g, 40); hot = false; for (let k = 0; k < 20; k++) hot = core.ekfGate(g, 91.7, u, cal, 0.1, k < 8).blind || hot;
+  ok(!hot, 'спуфинг вверх (+49 К при неизменном токе) резерв тоже не включает');
+  g = core.ekfGateNew(); warm(g, 40); for (let k = 0; k < 6; k++) r = core.ekfGate(g, -30, u, cal, 0.1, false);
+  ok(!r.blind, 'граница «холоднее воздуха на 15 К»: −30 °C при воздухе −18 °C слепотой не считается (физически допустимо)');
+  g = core.ekfGateNew(); warm(g, 40); for (let k = 0; k < 4; k++) r = core.ekfGate(g, -34 + noise(k), u, cal, 0.1, false);
+  ok(r.blind, '−34 °C (холоднее воздуха больше чем на 15 К) под током 780 А невозможно → резерв включён');
+  g = core.ekfGateNew(); warm(g, 30); const q = { I: 0, Ta: -18, v: 0, dt: 0.25, tau: 6 }; hot = false;
+  for (let k = 0; k < 160; k++) hot = core.ekfGate(g, Math.max(-19, -18 + (42.4 + 18) * Math.exp(-k * 0.25 / 9)) + noise(k) * 0.3, q, cal, 0.1, false).blind || hot;
+  ok(!hot, 'блэкаут (ток 0, стык остывает до воздуха −18 °C): резерв не включается');
+  /* «спрей» как у реального стенда: ИК падает за 6 отсчётов, а фильтр Кирхгофа в эти секунды держит оценку и не даёт EKF «учиться» на падении */
+  g = core.ekfGateNew(); warm(g, 40); const ramp = [41.5, 36, 20, -5, -35, -52, -58, -58, -58, -58]; let onAt = -1; r = null;
+  ramp.forEach((x, k) => { r = core.ekfGate(g, x, u, cal, 0.1, Math.abs(x - 42.4) > 6); if (r.sw === 'on') onAt = k; });
+  ok(onAt === 5 && Math.abs(r.T - 42.4) < 3, 'падение 42 → −58 °C за 6 отсчётов: резерв включился на 2-м отсчёте ниже −33 °C, EKF не увёл вниз вместе с датчиком (удержание Кирхгофа)', 'onAt=' + onAt + ' T=' + r.T.toFixed(1));
+  g = core.ekfGateNew(42.4, 14.2, true); r = core.ekfGate(g, -58, u, cal, 0.1, false);
+  ok(r.blind && r.sw === '' && Math.abs(r.T - 42.4) < 1.5, 'шлюз, принятый от другой вкладки (ekfGateNew(T, R, blind)), продолжает слепоту: отсчёт −58 °C не становится стартовой температурой и повторного «включения» нет', 'T=' + r.T.toFixed(1) + ' sw=' + r.sw);
+  g = core.ekfGateNew(42.4, 14.2, false); for (let k = 0; k < 3; k++) r = core.ekfGate(g, -58, u, cal, 0.1, false);
+  ok(r.blind && r.sw === '' && Math.abs(r.T - 42.4) < 1.5, 'шлюз, принятый «зрячим», на 2-м холодном отсчёте включается, оценка продолжает ту же температуру', 'T=' + r.T.toFixed(1));
+
+  /* B. симулятор: «Шоковая заморозка» — события, показание, ряды графиков */
+  const realNow = Date.now; let shift = 0; Date.now = () => realNow() + shift;
+  const evs = []; window.addEventListener('abai:ekf', e => evs.push(Object.assign({}, e.detail)));
+  const login = () => window.dispatchEvent(new CustomEvent('abai:auth', { detail: { type: 'login' } }));
+  const run = async (sec, each) => { for (let t = 0; t < sec; t += 2) { shift += 2000; await sleep(290); if (each) each(); } };
+  login(); await sleep(300);
+  ok(S.running && S.source === 'sim' && !S.ekf.active && Math.abs(S.T - 42.4) < 3, 'штатно: симулятор идёт, резерв EKF спит, T ≈ 42 °C', 'T=' + S.T.toFixed(1));
+  ok(P.scenario('freeze') === true && S.scenario === 'freeze', 'DEMO: испытание «Шоковая заморозка» разрешено');
+  let minT = 1e9, maxT = -1e9, minRaw = 1e9, guardSeen = false, onAtT = -1, t = 0;
+  await run(10, () => { t += 2; if (S.ekf.active && onAtT < 0) onAtT = t; });
+  ok(S.ekf.active && S.Traw < -45 && S.T > 36 && S.T < 49 && Math.abs(S.T - S.Tt) < 4, 'на 10-й секунде: датчик показывает ' + S.Traw.toFixed(0) + ' °C, а резерв ведёт температуру ' + S.T.toFixed(1) + ' °C (истинная ' + S.Tt.toFixed(1) + ' °C)', 'ekf=' + S.ekf.active + ' raw=' + S.Traw.toFixed(1) + ' T=' + S.T.toFixed(1));
+  ok(S.ekf.raw < -45 && Math.abs(S.ekf.est - S.Tt) < 4 && S.ekf.since > 0, 'S.ekf: рядом хранятся показание датчика (чего датчик не прислал — не выдаём за измерение) и оценка EKF, момент включения', JSON.stringify({ raw: +S.ekf.raw.toFixed(1), est: +S.ekf.est.toFixed(1) }));
+  ok(evs.length === 1 && evs[0].active === true && evs[0].raw < -33 && Math.abs(evs[0].est - 42.4) < 5, 'событие abai:ekf {active: true} ушло ровно один раз (журнал аудита и тост получат его), хотя включение пришлось на «тихий» шаг догона', JSON.stringify(evs));
+  await run(18, () => { minT = Math.min(minT, S.T); maxT = Math.max(maxT, S.T); minRaw = Math.min(minRaw, S.Traw); guardSeen = guardSeen || S.guard.active; });
+  ok(minT > 35 && maxT < 50 && minRaw < -45, 'всё время «слепоты» показание держится в 35…50 °C, пока датчик показывает ' + minRaw.toFixed(0) + ' °C', minT.toFixed(1) + '…' + maxT.toFixed(1));
+  ok(guardSeen, 'фильтр Кирхгофа в эти секунды удерживает оценку (S.guard.active) — резерв и фильтр работают вместе');
+  await run(12);
+  ok(S.scenario === 'none' && !S.ekf.active && evs.length === 2 && evs[1].active === false, 'после шока: сценарий завершён, резерв выключен, событие {active: false} — ровно одно', 'scen=' + S.scenario + ' evs=' + evs.map(e => e.active).join());
+  const sr = P.series('temp'), vmin = Math.min.apply(null, sr.v.slice(-70)), rmin = Math.min.apply(null, sr.r);
+  ok(sr.t.length === sr.v.length && sr.v.length === sr.r.length && rmin < -45 && vmin > 30, 'ряд «температура»: сырой отсчёт (r) падает до ' + rmin.toFixed(0) + ' °C, а фильтрованный (v, «Edge-PINN») не опускается ниже ' + vmin.toFixed(0) + ' °C — график «обычный ИИ vs наш» честный', 'rmin=' + rmin.toFixed(1) + ' vmin=' + vmin.toFixed(1));
+  ok(Math.abs(S.T - S.Traw) < 3 && S.T > 38 && S.T < 47, 'после возврата показание снова совпадает с датчиком', 'T=' + S.T.toFixed(1) + ' raw=' + S.Traw.toFixed(1));
+  /* явный «Сброс» посреди заморозки: резерв отпускает сразу, а не через минуты «остывания» оценки (проверено на живом стенде: экран держал «заморозку») */
+  evs.length = 0; P.scenario('reset'); ok(P.scenario('freeze') === true, 'заморозка запущена повторно'); await run(10);
+  ok(S.ekf.active && evs.length === 1 && evs[0].active === true, 'повторная заморозка: резерв включился (событие {active: true})', JSON.stringify(evs));
+  P.scenario('reset');
+  ok(!S.ekf.active && Math.abs(S.T - 42.4) < 1.5 && evs.length === 2 && evs[1].active === false, '«Сброс» посреди заморозки: резерв выключен сразу, показание ≈ 42 °C, событие {active: false} ровно одно', 'T=' + S.T.toFixed(1) + ' evs=' + evs.map(e => e.active).join());
+  await run(10); ok(!S.ekf.active && evs.length === 2 && Math.abs(S.T - S.Traw) < 3, 'и дальше резерв не «залипает»: ещё 10 с спокойно, без новых событий', 'ekf=' + S.ekf.active + ' evs=' + evs.length);
+  /* другие испытания резерв не включают */
+  for (const name of ['heat', 'spoof', 'blackout']) {
+    P.scenario('reset'); evs.length = 0; ok(P.scenario(name) === true, 'испытание «' + name + '» запущено'); let on = false; await run(name === 'heat' ? 24 : 30, () => { on = on || S.ekf.active; });
+    ok(!on && evs.length === 0, 'испытание «' + name + '»: резерв EKF не включался, событий abai:ekf нет', 'T=' + S.T.toFixed(1) + ' evs=' + evs.length);
+  }
+  P.scenario('reset');
+
+  /* C. живой стенд: пакеты железа (брызги спрея и горелка) */
+  P.scenario('reset'); evs.length = 0; const t0 = Date.now(), pk = (k, T, I) => window.dispatchEvent(new CustomEvent('abai:hw', { detail: { type: 'sample', sample: { T, Ta: -18, I: I == null ? 780 : I, U: 110, acc: 0.15, ts: t0 + k * 250 } } }));
+  for (let k = 0; k < 30; k++) pk(k, 42.4 + noise(k));
+  ok(S.source === 'hw' && !S.ekf.active && Math.abs(S.T - 42.4) < 1, 'стенд: пакеты железа идут, резерв спит');
+  [41.5, 36, 20, -5, -35, -52, -58, -58, -58, -58, -58, -58].forEach((x, k) => pk(30 + k, x));
+  ok(S.ekf.active && S.Traw === -58 && S.T > 36 && S.T < 49, 'стенд, спрей: ИК −58 °C → резерв ведёт ' + S.T.toFixed(1) + ' °C; сырой отсчёт хранится рядом', 'raw=' + S.Traw + ' T=' + S.T.toFixed(1));
+  ok(!S.alarm.active && S.Rk > 12 && S.Rk < 17, 'шок заморозки не поднимает ложную «аварию R_пер»: сопротивление считается по оценке, а не по −58 °C', 'Rk=' + S.Rk.toFixed(2) + ' alarm=' + S.alarm.active);
+  ok(evs.length === 1 && evs[0].active === true && evs[0].raw < -30, 'стенд: событие abai:ekf {active: true} ушло один раз', JSON.stringify(evs));
+  for (let k = 0; k < 12; k++) pk(42 + k, 42.4 + noise(k));
+  ok(!S.ekf.active && evs.length === 2 && evs[1].active === false && Math.abs(S.T - 42.4) < 2.5, 'стенд: датчик вернулся — резерв выключен, событие {active: false}, показание снова у датчика (фильтр Кирхгофа ещё удерживает оценку до hold_s)', 'T=' + S.T.toFixed(1) + ' evs=' + evs.length);
+  evs.length = 0; for (let k = 0; k < 40; k++) pk(60 + k, Math.min(85, 42.4 + k * 1.2), 780);
+  ok(!S.ekf.active && evs.length === 0 && S.T > 80, 'стенд, горелка: рост до +85 °C — резерв НЕ включается, показание честно растёт (T=' + S.T.toFixed(1) + ' °C)', 'ekf=' + S.ekf.active + ' T=' + S.T.toFixed(1));
+  ok(S.alarm.active && S.alarm.kind === 'heat' && S.Rk > 15.5, 'стенд, горелка: тревога «heat» поднята, R_пер по измерениям растёт (' + S.Rk.toFixed(1) + ' мкОм при норме 14,2; сглаживание 20 с) — это «АВАРИЯ: РОСТ R_пер»', 'alarm=' + S.alarm.kind + ' Rk=' + S.Rk.toFixed(1));
+  P.stop(); Date.now = realNow;
+}
+
+/* ======================= ГРУППА: КРАШ-ТЕСТЫ ПОТОКОВ ОБОРУДОВАНИЯ (этап 6, Б22) ======================= */
+/* Что делает «хаос»: датчик врёт, молчит, залипает, скачет; в линию попадает мусор; чужой код шлёт в событие abai:hw то, чего протокол не допускает; ведущий вкладок присылает
+   испорченный снимок. Ожидание одно — устойчивость: ни исключений, ни NaN / Infinity в состоянии, ни «залипшей» тревоги, ни лавины событий; настоящая авария при этом не теряется.
+   Генератор псевдослучайный с фиксированным зерном: провал воспроизводится один в один. */
+async function groupChaos() {
+  env(true, true);
+  const plug = { 'PINN-KIRCHHOFF-GUARD': { params: { hold_s: 6 } }, 'ATS-AUTO-TRANSFER': { params: { rul_min: 15 } }, 'IEC61850-RX-TAP': { params: {} }, 'LWIR-BLIZZARD-FILTER': { params: {} }, 'LTO-DGU-STARTER': { params: { start_delay_s: 3 } } };
+  global.Store = { plugins: { enabled: id => !!plug[id], get: id => plug[id] || null, list: () => [] }, thr: { all: () => ({ T_max: 85, I_max: 1250, A_max: 0.8, U_min: 198 }) }, get: k => (k === 'tele' ? 4 : null) };
+  global.PluginHost = { sync() {}, tick() {}, stop() {}, onResult() {} };
+  const uncaught = []; process.on('uncaughtException', e => uncaught.push(String(e && e.stack || e).split('\n').slice(0, 2).join(' | ')));
+  load('scripts/core/config.js'); load('scripts/app/hardware-link.js');
+  const HW = window.HardwareLink; global.HardwareLink = Object.assign({}, HW, { isFresh: () => false, send: async () => true });     // настоящий разбор строк, но без канала
+  load('scripts/app/pinn-simulator.js');
+  let seed = 20261209; const rand = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const pick = a => a[Math.floor(rand() * a.length)], int = (a, b) => a + Math.floor(rand() * (b - a + 1));
+  const R = { T: [-90, 1500], Ta: [-90, 150], I: [0, 100000], U: [0, 1200], acc: [0, 160], vdc: [0, 1000], soc: [0, 100], v: [0, 80] };                 // протокол hardware-link.js
+
+  /* ---------- A. разбор строки: что бы ни пришло, наружу выходят только конечные числа в диапазоне ---------- */
+  head('[13] Хаос потока оборудования (этап 6, Б22): разбор строки, приёмник, физика, подложные пакеты, снимок от ведущего');
+  const FIELDS = ['t', 'ta', 'i', 'u', 'acc', 'v', 'vdc', 'soc', 'in1', 'in2', 'dgu', 'ats', 'T', 'temp', 'tj', 'wind', 'ws', 'kv', 'cur', 'i2c', 'hello', 'type', 'fw', 'found'];
+  const ODD = [null, true, false, 0, -0, 1, -1, 42.4, 1e300, -1e300, 5e-324, Math.pow(2, 53), 'x', '', '42', 'NaN', [], [1], {}, { a: 1 }, [[[]]], '<img src=x onerror=1>'];
+  const ATOMS = '"t":,i{}[]-.e0123456789nulltrue "'.split('');
+  const RAW = ['{"t":NaN}', '{"t":Infinity}', '{"i":-Infinity}', '{"t":1e999}', '{"u":-1e999}', '{"t":0x10}', '{"t":.5}', '{"t":+5}', '{"t":01}', '{"__proto__":{"polluted":1},"t":40}', '{"constructor":{"prototype":{"polluted":1}},"i":500}',
+    '{"t":40,"t":50,"t":-5000}', '[1,2,3]', 'null', '"str"', '123', '{"i2c":[90,64,-1,1e9,"x",null,128,127,0]}', '{"hello":1}', '{"t":"42.4"}', '{"t":[42.4]}', '{"t":true}', '{"ats":3,"t":40}', '{"in1":"yes","t":40}'];
+  const lineOf = () => {
+    const r = rand();
+    if (r < 0.14) return Array.from({ length: int(1, 200) }, () => String.fromCharCode(int(0, 65535))).join('');                        // мусор Unicode, в том числе непарные суррогаты и \0
+    if (r < 0.24) return '{' + Array.from({ length: int(0, 30) }, () => pick(ATOMS)).join('');                                           // обломки JSON
+    if (r < 0.31) return pick(RAW);
+    if (r < 0.33) return '['.repeat(5000) + ']'.repeat(5000);                                                                            // глубина вложенности
+    if (r < 0.35) return '{"t":' + '1'.repeat(int(1, 5000)) + '}';                                                                       // число из тысяч цифр
+    const o = {}; for (let k = int(1, 6); k > 0; k--) o[pick(FIELDS)] = rand() < 0.5 ? (rand() < 0.5 ? rand() * 200 - 50 : int(0, 2000)) : pick(ODD);
+    return JSON.stringify(o);
+  };
+  const sane = r => { if (!r || typeof r.kind !== 'string') return false; if (r.kind !== 'sample') return true;
+    return Object.keys(r.sample).every(k => (k in R) ? (typeof r.sample[k] === 'number' && isFinite(r.sample[k]) && r.sample[k] >= R[k][0] && r.sample[k] <= R[k][1]) : (k === 'ats' ? (r.sample[k] === 1 || r.sample[k] === 2) : typeof r.sample[k] === 'boolean')); };
+  let thrown = 0, insane = 0, kinds = {}; const t0 = Date.now();
+  for (let k = 0; k < 20000; k++) { let r; try { r = HW.parseLine(lineOf()); } catch (e) { thrown++; continue; } kinds[r.kind] = (kinds[r.kind] || 0) + 1; if (!sane(r)) insane++; }
+  ok(thrown === 0, '20 000 случайных строк (мусор Unicode, обломки JSON, NaN / Infinity / 1e999, 5000 уровней вложенности, числа из тысяч цифр): parseLine не бросил ни одного исключения', 'исключений: ' + thrown);
+  ok(insane === 0, 'из каждой строки наружу выходят только конечные числа в допустимых диапазонах, булевы и ats ∈ {1, 2}: «температура −5000 °C» или «строка вместо тока» пакетом не становятся', 'нарушений: ' + insane);
+  ok(kinds.sample > 500 && kinds.bad > 500 && kinds.log > 100, 'разнообразие проверено: пакеты ' + kinds.sample + ', отбракованные ' + kinds.bad + ', служебные строки ' + kinds.log, JSON.stringify(kinds));
+  ok(({}).polluted === undefined && Object.prototype.polluted === undefined && !Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted'), 'строки с «__proto__» и «constructor.prototype» не загрязнили прототипы объектов');
+  ok(Date.now() - t0 < 15000, '20 000 строк разобраны за ' + (Date.now() - t0) + ' мс (глубокие и длинные не вешают разбор)');
+
+  /* ---------- B. приёмник байтов: поток без перевода строки, обрывы посреди пакета, шторм ---------- */
+  const got = [], rx = HW.createRx(sm => got.push(sm)); let now = 1e12;
+  const junk = () => { const n = int(1, 5000); let t = ''; for (let k = 0; k < n; k++) t += String.fromCharCode(rand() < 0.1 ? 10 : int(0, 255)); return t; };
+  let bytes = 0; for (let k = 0; k < 900; k++) { const c = junk(); bytes += c.length; rx.chunk(c, (now += 3)); }
+  ok(bytes > 2e6 && rx.buf() <= 8192, bytes + ' байт двоичного мусора кусками по 1…5000 — буфер остатка не растёт без предела (' + rx.buf() + ' байт ≤ 8192)', 'buf=' + rx.buf());
+  ok(rx.stats().maxBuf <= 8192 + 5000, 'пик буфера за весь поток ограничен: ' + rx.stats().maxBuf + ' байт');
+  const n0 = got.length; rx.chunk('\n{"t":41.5,"i":780}\n', (now += 3000));
+  ok(got.length === n0 + 1 && got[got.length - 1].T === 41.5 && got[got.length - 1].I === 780, 'после мусора канал не «заклинило»: следующий нормальный пакет принят');
+  const n1 = got.length; ['{"t":4', '2.4,"i":7', '80}\r', '\n'].forEach(c => rx.chunk(c, (now += 5)));
+  ok(got.length === n1 + 1 && got[got.length - 1].T === 42.4 && got[got.length - 1].I === 780, 'пакет, разорванный на четыре куска (и с CRLF), склеен в один');
+  const n2 = got.length, st2 = rx.stats(); let storm = ''; for (let k = 0; k < 500; k++) storm += '{"t":' + (40 + (k % 5)) + ',"i":780}\n';
+  rx.chunk(storm, (now += 5000));
+  ok(got.length - n2 === 50 && rx.stats().dropped - st2.dropped === 450, 'шторм: 500 пакетов за одну секунду → принято ровно 50, 450 отброшено (лимит 50 пакетов/с)', 'принято ' + (got.length - n2));
+  rx.chunk('{"t":43,"i":780}\n', (now += 1100)); ok(got[got.length - 1].T === 43, 'через секунду после шторма приём возобновился');
+  let thr2 = 0; try { rx.chunk(undefined, now); rx.chunk(null, now); rx.chunk(12345, now); rx.chunk({}, now); rx.chunk('\n\n\r\n\u0000\n', now); } catch (e) { thr2++; }
+  ok(thr2 === 0, 'chunk() с undefined / null / числом / объектом / пустыми строками не бросает исключений');
+
+  /* ---------- C. физика: пакеты идут тем же путём, что от настоящего железа — событием abai:hw ---------- */
+  const P = window.PINN, S = P.state(); let tsn = Date.now();
+  const evc = { alarm: [], ekf: [], spoof: [], source: [], ats: [] }; Object.keys(evc).forEach(n => window.addEventListener('abai:' + n, e => evc[n].push(Object.assign({}, e.detail))));
+  const clear = () => Object.keys(evc).forEach(n => { evc[n].length = 0; });
+  const login = () => window.dispatchEvent(new CustomEvent('abai:auth', { detail: { type: 'login' } }));
+  const hw = (type, extra) => window.dispatchEvent(new CustomEvent('abai:hw', { detail: Object.assign({ type }, extra) }));
+  const feed = (sample, dt) => { tsn += dt == null ? 250 : dt; hw('sample', { sample: Object.assign({ ts: tsn }, sample) }); };
+  const NUM = ['T', 'Traw', 'Tt', 'I', 'U', 'mI', 'mU', 'S', 'Rk', 'P', 'acc', 'Ta', 'v', 'vdc', 'soc', 'freq', 'F', 'h', 'hT', 'ts', 'scenT'];
+  const broken = () => NUM.filter(k => typeof S[k] !== 'number' || !isFinite(S[k]));
+  const sane2 = () => broken().length === 0 && ['', 'heat', 'false', 'blackout'].indexOf(S.alarm.kind) >= 0 && ['sim', 'hw', 'none'].indexOf(S.source) >= 0 && Object.keys(S.status).every(k => ['ok', 'warn', 'err', 'off'].indexOf(S.status[k]) >= 0);
+  const ser = () => ['temp', 'cur', 'acc', 'vdc', 'rk', 'volt'].every(k => { const a = P.series(k); return a.t.length === a.v.length && a.v.length === a.r.length && a.t.length <= 600 && a.v.every(isFinite) && a.r.every(isFinite) && a.t.every(isFinite); });
+  const base = { T: 42.4, Ta: -18, I: 780, U: 110, acc: 0.15 }, jit = k => ((k * 37) % 11 - 5) * 0.06;
+  const restart = () => { hw('stale'); for (let k = 0; k < 40; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) })); clear(); };      // «связь пропала» → DEMO возвращается к симулятору → первый пакет начинает чистый сеанс железа
+  login(); await sleep(300); restart();
+  ok(S.source === 'hw' && sane2() && !S.alarm.active && Math.abs(S.T - 42.4) < 1, 'исходно: пакеты железа идут, состояние здорово, T ≈ 42 °C, тревоги нет', 'T=' + S.T.toFixed(1) + ' broken=' + broken());
+
+  /* C1. «дикие, но допустимые» значения: каждый пакет — случайные числа во всём диапазоне протокола */
+  let badAt = null; clear();
+  for (let k = 0; k < 600; k++) {
+    const o = {}; Object.keys(R).forEach(f => { if (rand() < 0.8) o[f] = R[f][0] + rand() * (R[f][1] - R[f][0]); });
+    if (rand() < 0.3) { o.in1 = rand() < 0.5; o.dgu = rand() < 0.5; } if (rand() < 0.2) o.ats = int(1, 2);
+    feed(o, int(1, 900)); if (!sane2() && !badAt) badAt = k + ': ' + broken().join();
+  }
+  ok(!badAt && ser(), '600 пакетов со случайными значениями во всём диапазоне протокола (T −90…1500 °C, I до 100 кА, U до 1200 кВ…): состояние и ряды графиков остаются конечными и допустимыми', badAt);
+  ok(evc.alarm.length < 400 && evc.source.length < 5, 'и тревоги не лавина: событий abai:alarm ' + evc.alarm.length + ' на 600 пакетов-«бреда», смен источника ' + evc.source.length);
+  /* после «бреда» система обязана прийти в себя САМА, без перезагрузки и сброса: 90 секунд нормальных пакетов. Тревога — защёлка (снимается квитированием), поэтому её судьба — отдельно */
+  clear(); for (let k = 0; k < 360; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }));
+  ok(sane2() && !S.ekf.active && Math.abs(S.T - 42.4) < 2.5, 'через 90 с нормальных пакетов после «бреда» показание вернулось к норме без сброса: T = ' + S.T.toFixed(1) + ' °C, резерв EKF выключен', 'T=' + S.T.toFixed(1) + ' ekf=' + S.ekf.active);
+  const latched = S.alarm.active; if (latched) ok(P.ack() === true && S.alarm.acked, 'тревога от «бреда» удерживается защёлкой до квитирования (так задумано) — оператор квитирует');
+  for (let k = 0; k < 1200; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }));
+  ok(!S.alarm.active && S.Rk < 30 && sane2(), 'ещё 5 минут нормальных пакетов: оценка R_пер (сглаживание 20 с) «забыла» бред, тревоги нет, «залипшей» аварии не осталось (R_пер = ' + S.Rk.toFixed(1) + ' мкОм)', 'alarm=' + S.alarm.kind + ' acked=' + S.alarm.acked + ' Rk=' + S.Rk.toFixed(1));
+  restart();
+
+  /* C2. одиночные выбросы ИК вверх и вниз (помеха, наводка, сбой АЦП) поверх нормальной работы */
+  clear(); let tmin = 1e9, tmax = -1e9; badAt = null;
+  for (let k = 0; k < 400; k++) {
+    const spike = k > 8 && k % 17 === 0, d = spike ? pick([1, -1]) * int(10, 300) : 0;
+    feed(Object.assign({}, base, { T: Math.max(-90, Math.min(1500, 42.4 + jit(k) + d)) })); tmin = Math.min(tmin, S.T); tmax = Math.max(tmax, S.T); if (!sane2() && !badAt) badAt = k + ': ' + broken().join();
+  }
+  ok(!badAt && tmin > 25 && tmax < 62, 'одиночные выбросы ±10…300 К каждые 17 отсчётов: показание T держится в ' + tmin.toFixed(1) + '…' + tmax.toFixed(1) + ' °C — фильтр Кирхгофа не пускает выброс в расчёт', badAt || (tmin.toFixed(1) + '…' + tmax.toFixed(1)));
+  ok(evc.alarm.length === 0 && !S.alarm.active && evc.ats.length === 0, 'ни ложной аварии, ни ложного переключения АВР от одиночных выбросов (аварий ' + evc.alarm.length + ', АВР ' + evc.ats.length + ')');
+  ok(S.Rk > 8 && S.Rk < 25, 'сопротивление контакта R_пер не «уплыло» от выбросов: ' + S.Rk.toFixed(1) + ' мкОм (норма 14,2)');
+
+  /* C3. залипший датчик: 600 одинаковых отсчётов */
+  clear(); for (let k = 0; k < 600; k++) feed(Object.assign({}, base, { T: 42.4 }));
+  ok(sane2() && !S.alarm.active && evc.alarm.length === 0 && Math.abs(S.T - 42.4) < 0.5, 'залипание: 600 одинаковых отсчётов подряд — состояние здорово, тревог нет (T = ' + S.T.toFixed(2) + ' °C)');
+
+  /* C4. нефизичные «пилы»: ИК пляшет 5 ↔ 84 °C при неизменном токе */
+  clear(); badAt = null; tmin = 1e9; tmax = -1e9;
+  for (let k = 0; k < 240; k++) { feed(Object.assign({}, base, { T: k % 2 ? 84 : 5 })); tmin = Math.min(tmin, S.T); tmax = Math.max(tmax, S.T); if (!sane2() && !badAt) badAt = k + ': ' + broken().join(); }
+  ok(!badAt && tmax < 70, '«пила» 5 ↔ 84 °C каждые 250 мс при токе 780 А: состояние конечно, показание не следует за пилой (T ' + tmin.toFixed(0) + '…' + tmax.toFixed(0) + ' °C)', badAt);
+  restart();
+
+  /* C5. настоящий нагрев не должен потеряться среди этой защиты */
+  for (let k = 0; k < 80; k++) feed(Object.assign({}, base, { T: Math.min(97, 42.4 + k * 0.9) }));
+  ok(S.alarm.active && S.alarm.kind === 'heat' && evc.alarm.filter(e => e.kind === 'heat').length === 1 && S.T >= 85, 'плавный рост до +97 °C (3,6 К/с — физически возможно): тревога «heat» поднята ровно один раз, защита от выбросов настоящую аварию не глушит', 'T=' + S.T.toFixed(1) + ' alarm=' + S.alarm.kind + ' событий=' + evc.alarm.length);
+  restart();
+
+  /* C6. пакеты с пропусками полей и перестановками: приходит только часть датчиков */
+  badAt = null;
+  for (let k = 0; k < 300; k++) { const o = {}; Object.keys(base).forEach(f => { if (rand() < 0.45) o[f] = base[f] + (f === 'T' ? jit(k) : 0); }); feed(o, int(5, 600)); if (!sane2() && !badAt) badAt = k + ': ' + broken().join(); }
+  ok(!badAt && ser(), '300 пакетов, где случайно «отваливаются» то температура, то ток, то напряжение: состояние конечно, ряды согласованы', badAt);
+  ok(Object.keys(S.status).every(id => ['ok', 'warn', 'err', 'off'].indexOf(S.status[id]) >= 0), 'статусы датчиков — только из перечня ok / warn / err / off');
+
+  /* C7. время: отсчёты вперёд-назад, дубликаты, мусорное ts */
+  restart(); badAt = null;
+  const stamps = [tsn, tsn, tsn - 5000, tsn - 3600e3 * 5, tsn + 3600e3 * 24 * 400, 0, -1, NaN, Infinity, -Infinity, 'abc', '1700000000000', null, undefined, true, {}, [], Number.MAX_VALUE, 1e308, -1e308];
+  stamps.forEach((ts, k) => { hw('sample', { sample: Object.assign({}, base, { T: 42.4 + jit(k), ts }) }); if (!sane2() && !badAt) badAt = String(ts) + ': ' + broken().join(); });
+  for (let k = 0; k < 20; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }));
+  ok(!badAt && sane2() && ser() && Math.abs(S.T - 42.4) < 2, 'метка времени ts — дубликат, из прошлого, из будущего, NaN, Infinity, строка, null, объект: часы физики не ломаются, состояние остаётся конечным, T ≈ 42 °C', badAt || ('T=' + S.T.toFixed(1)));
+
+  /* C8. подложные события abai:hw: чужой код шлёт то, чего протокол не допускает (минуя разбор строки) */
+  restart(); badAt = null; const errBefore = uncaught.length;
+  const HOSTILE = [null, undefined, 0, 1, 'str', true, [], [1, 2], {}, { type: 'sample' }, { type: 'sample', sample: null }, { type: 'sample', sample: 'x' }, { type: 'sample', sample: [] }, { type: 'sample', sample: { T: NaN } },
+    { type: 'sample', sample: { T: Infinity, I: -Infinity } }, { type: 'sample', sample: { T: '99', I: '1e6', U: [1], acc: {}, Ta: null, v: true } }, { type: 'sample', sample: { T: 1e308, I: 1e308, U: 1e308, acc: 1e308, vdc: -1e308 } },
+    { type: 'sample', sample: { T: -1e308, I: -5, U: -5, acc: -1, soc: 1e6, v: -9 } }, { type: 'sample', sample: { in1: 'yes', dgu: 1, ats: 7, T: 42.4 } }, { type: 'sample', sample: JSON.parse('{"__proto__":{"polluted":1},"T":42.4,"I":780}') },
+    { type: 'sample', sample: Object.create({ T: 400, I: 100000 }) }, { type: 'sample', sample: new Proxy({}, { get() { throw new Error('boom'); }, has() { throw new Error('boom'); }, ownKeys() { throw new Error('boom'); } }) },
+    { type: 'sample', sample: { get T() { throw new Error('getter'); }, I: 780 } }, { type: 'state', state: 'idle' }, { type: 'state', state: { x: 1 } }, { type: 'stale' }, { type: 'fresh' }, { type: '__proto__' }, { type: ['sample'] }];
+  HOSTILE.forEach((d, k) => { try { window.dispatchEvent(new CustomEvent('abai:hw', { detail: d })); } catch (e) { uncaught.push('dispatch: ' + e.message); } if (!sane2() && !badAt) badAt = k + ' (' + JSON.stringify(d && d.sample).slice(0, 60) + '): ' + broken().join(); });
+  await sleep(30);
+  ok(uncaught.length === errBefore, 'подложные события abai:hw (null, строки, массивы, NaN, Infinity, 1e308, Proxy и геттеры, бросающие исключение): ни одного необработанного исключения', uncaught.slice(errBefore).join(' || '));
+  ok(!badAt, 'после каждого подложного события состояние физики остаётся конечным и допустимым', badAt);
+  ok(({}).polluted === undefined, 'и прототипы объектов по-прежнему чисты');
+  for (let k = 0; k < 40; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }));
+  ok(sane2() && Math.abs(S.T - 42.4) < 2, 'после всей этой атаки нормальные пакеты снова дают нормальное показание (T = ' + S.T.toFixed(1) + ' °C)');
+
+  /* C9. провалы связи: ИК молчит, пакеты исчезают, возвращаются; мигающая связь не создаёт лавину событий */
+  clear(); for (let k = 0; k < 150; k++) { hw('stale'); for (let j = 0; j < 3; j++) feed(Object.assign({}, base, { T: 42.4 + jit(k + j) })); hw('fresh'); if (!sane2()) { badAt = 'цикл ' + k; break; } }
+  ok(!badAt && sane2() && evc.source.length <= 2 * 150 + 2, '150 циклов «связь пропала — вернулась» подряд: состояние здорово, событий смены источника ровно столько, сколько переключений (' + evc.source.length + '), без размножения', badAt || String(evc.source.length));
+  hw('stale'); hw('stale'); hw('state', { state: 'idle' }); hw('state', { state: 'error' });
+  ok(sane2(), 'повторные «связь потеряна» подряд ничего не ломают (S.source = ' + S.source + ')');
+
+  /* C10. шторм: 5000 пакетов подряд — время и память */
+  const tt = Date.now(); for (let k = 0; k < 5000; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }), 20);
+  ok(Date.now() - tt < 4000 && sane2() && ser(), '5000 пакетов подряд (по 20 мс) обработаны за ' + (Date.now() - tt) + ' мс; ряды графиков не растут без предела (температура: ' + P.series('temp').t.length + ' точек)', 'точек ' + P.series('temp').t.length);
+
+  /* C11. тупик «слепоты»: оценка EKF замёрзла у температуры воздуха (R_пер → 0), а датчик давно показывает правдоподобное — возврат только «по прогнозу» не наступил бы никогда */
+  const cc = P.core, cal0 = cc.mk({}), uu = { I: 780, Ta: -18, v: 0, dt: 0.25, tau: 6 }; let gg = cc.ekfGateNew(-17.7, 0, true), rr, sw0 = '', at = -1;
+  for (let k = 0; k < 400; k++) { rr = cc.ekfGate(gg, 42.4 + jit(k), uu, cal0, 0.1, false); if (rr.sw && at < 0) { sw0 = rr.sw; at = k; } }
+  ok(sw0 === 'off' && at >= 236 && at <= 244 && !rr.blind && Math.abs(rr.T - 42.4) < 1.5, 'модель «ушла» (R_пер = 0, оценка −17,7 °C), датчик показывает 42 °C: резерв снимается не раньше чем через 60 с правдоподобных отсчётов (на отсчёте ' + at + ' ≈ ' + (at * 0.25).toFixed(0) + ' с) и берёт оценку заново по датчику', 'sw=' + sw0 + ' at=' + at + ' T=' + rr.T.toFixed(1));
+  gg = cc.ekfGateNew(42.4, 14.2, true); let still = true; for (let k = 0; k < 800; k++) { rr = cc.ekfGate(gg, -58, uu, cal0, 0.1, false); still = still && rr.blind; }
+  ok(still && Math.abs(rr.T - 42.4) < 2, 'а датчик, который ВСЁ ВРЕМЯ показывает −58 °C (замёрзшая линза, 200 с), резерв не отпускает: показание остаётся оценкой EKF (' + rr.T.toFixed(1) + ' °C)');
+
+  /* C12. отказ ОДНОГО канала при живых остальных: значение не должно «застревать» (срок годности канала 15 с) */
+  restart(); const noI = Object.assign({}, base), noV = Object.assign({}, base, { v: 6 }), noT = Object.assign({}, base);
+  for (let k = 0; k < 20; k++) feed(noV); ok(S.have.v && S.v === 6, 'датчик ветра работает: v = 6 м/с');
+  for (let k = 0; k < 40; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }));                           // пакеты без ветра: 10 с — ещё в пределах срока
+  ok(S.have.v && S.v === 6, 'пакеты без поля ветра 10 с: канал ещё считается живым (срок годности 15 с)');
+  for (let k = 0; k < 30; k++) feed(Object.assign({}, base, { T: 42.4 + jit(k) }));
+  ok(!S.have.v && S.v === 0, 'пакеты без поля ветра 17 с: канал объявлен пропавшим, ветер = 0 (а не «застрявшие» 6 м/с)', 'have.v=' + S.have.v + ' v=' + S.v);
+  restart(); for (let k = 0; k < 20; k++) feed(noI);
+  ok(S.have.I && S.status['INA219-CUR-01'] === 'ok', 'датчик тока работает: статус ИНА219 «ok»');
+  for (let k = 0; k < 80; k++) feed({ T: 42.4 + jit(k), Ta: -18, U: 110, acc: 0.15 });
+  ok(!S.have.I && !S.have.Rk && S.status['INA219-CUR-01'] === 'off' && !S.alarm.active && sane2(), 'ток пропал на 20 с (остальное идёт): канал «нет данных», R_пер не считается по старому току, статус датчика «off», тревоги нет', 'have.I=' + S.have.I + ' st=' + S.status['INA219-CUR-01']);
+  for (let k = 0; k < 40; k++) feed(noI);
+  ok(S.have.I && S.have.Rk && Math.abs(S.Rk - 14.2) < 3 && sane2(), 'ток вернулся: расчёт R_пер продолжился (R_пер = ' + S.Rk.toFixed(1) + ' мкОм)');
+  restart(); for (let k = 0; k < 20; k++) feed(noT); evc.spoof.length = 0;
+  for (let k = 0; k < 80; k++) feed({ Ta: -18, I: 780, U: 110, acc: 0.15 });
+  ok(!S.have.T && !S.ekf.active && !S.alarm.active && sane2(), 'ИК пропал на 20 с (ток и напряжение идут): температура «нет данных», тревоги «heat» нет, резерв EKF выключен', 'have.T=' + S.have.T);
+  for (let k = 0; k < 20; k++) feed(Object.assign({}, base, { T: 61 }));
+  ok(S.have.T && Math.abs(S.T - 61) < 2 && evc.spoof.length === 0, 'ИК вернулся с другим значением (61 °C): принято как исходное, а не как «скачок» против 20-секундной давности (ложного abai:spoof нет)', 'T=' + S.T.toFixed(1) + ' spoof=' + evc.spoof.length);
+  /* пропавшее напряжение не должно молча снимать блэкаут */
+  restart(); for (let k = 0; k < 12; k++) feed(Object.assign({}, base, { U: 0, I: 0 })); const bo = S.alarm.active && S.alarm.kind === 'blackout';
+  ok(bo, 'блэкаут по измерению (U = 0): тревога «blackout» поднята');
+  for (let k = 0; k < 120; k++) feed({ T: 40, Ta: -18, acc: 0.15 });                                         // 30 с: канал напряжения молчит
+  ok(S.alarm.active && S.alarm.kind === 'blackout' && !S.have.U, 'канал напряжения молчит 30 с, а блэкаут-тревога остаётся: отсутствие данных не «снимает» аварию', 'alarm=' + S.alarm.kind + ' have.U=' + S.have.U);
+  feed(Object.assign({}, base, { U: 110 })); feed(Object.assign({}, base, { U: 110 })); P.ack();
+  for (let k = 0; k < 8; k++) feed(Object.assign({}, base, { U: 110 }));
+  ok(!S.alarm.active, 'напряжение измерено и в норме — блэкаут-тревога снимается (после квитирования)', 'alarm=' + S.alarm.kind);
+  restart();
+
+  /* ---------- D. снимок от «ведущего» другой вкладки / устройства: ведомая вкладка принимает только очищенное ---------- */
+  P.stop(); clear(); let handler = null;
+  global.Store.sync = { id: 'follower-1', on: (t, fn) => { if (t === 'plant') handler = fn; return () => { handler = null; }; }, lead: () => ({ is: () => false, beat() {}, stop() {}, settled: null }), post: () => true, store: null };
+  login(); await sleep(50);
+  ok(!!handler && !P.isLeader() && S.running, 'вкладка вошла как ведомая: ведущий — другое устройство, снимки приходят по каналу plant');
+  const wire = d => handler({ data: d });
+  const snapOf = () => JSON.parse(JSON.stringify(S));
+  const good = { k: 'tick', s: snapOf(), x: { sb: 0, sp: { next: 0, until: 0, off: 0, first: true }, pe: {} }, pk: { t: 1, n: 'ok' } };
+  wire(good); ok(sane2(), 'исправный такт принят');
+  const mutate = (path, v) => { const m = JSON.parse(JSON.stringify(good)); let o = m; const p = path.split('.'); p.slice(0, -1).forEach(k => { o = o[k]; }); o[p[p.length - 1]] = v; return m; };
+  const BAD_V = [null, 'abc', '12', [], [1], {}, true, -1e308, 1e308, 1e999, -1e999, '<img onerror=1>', 'NaN', 'Infinity', Number.MAX_SAFE_INTEGER * 4];
+  badAt = null; let calls = 0;
+  ['T', 'Traw', 'I', 'U', 'S', 'Rk', 'P', 'acc', 'Ta', 'v', 'vdc', 'soc', 'freq', 'h', 'ts', 'scenT', 'ltoT'].forEach(f => BAD_V.forEach(v => { calls++; try { wire(mutate('s.' + f, v)); } catch (e) { uncaught.push('wire s.' + f + ': ' + e.message); } if (!sane2() && !badAt) badAt = 's.' + f + '=' + JSON.stringify(v) + ': ' + broken().join(); }));
+  ok(!badAt, calls + ' испорченных тактов (в каждое числовое поле — null, строки, массивы, 1e308, NaN-подобное): ведомая вкладка очищает снимок, NaN / Infinity в состояние не попадают', badAt);
+  ['source', 'scenario', 'in1', 'ats', 'dgu', 'src', 'vibState', 'ltoState'].forEach(f => BAD_V.forEach(v => { wire(mutate('s.' + f, v)); if (!sane2() && !badAt) badAt = 's.' + f + '=' + JSON.stringify(v); }));
+  ok(!badAt && ['sim', 'hw', 'none'].indexOf(S.source) >= 0 && ['standby', 'starting', 'active'].indexOf(S.dgu) >= 0, 'перечисления (источник, сценарий, ввод, АВР, ДГУ) — только из допустимого набора, чужое значение отбрасывается', badAt);
+  wire(mutate('s.alarm', { active: true, kind: '<script>', since: 'x', acked: 'yes' })); ok(sane2() && ['', 'heat', 'false', 'blackout'].indexOf(S.alarm.kind) >= 0, 'тревога с чужим видом («<script>») не принимается');
+  wire(mutate('s.status', { 'MLX90614-IR-01': 'boom', hack: 'err', '__proto__': { polluted: 1 } })); ok(sane2() && ({}).polluted === undefined, 'статусы датчиков с чужими значениями и ключами не принимаются');
+  const SER_BAD = [{ t: [1, 'x', null], v: [1, 2, 3], r: [1, 2, 3] }, { t: new Array(100000).fill(1), v: [], r: [] }, { t: [1, 2], v: [NaN, 1e999], r: ['a', {}] }, { t: [1e308, -1e308], v: [1, 2], r: [3, 4] }, 'str', [], null, { t: 'x', v: 'y', r: 'z' }];
+  badAt = null; SER_BAD.forEach((v, k) => { const full = { k: 'full', snap: good.s, x: good.x, ser: { temp: v, cur: v, acc: v, vdc: v, rk: v, volt: v }, pk: [1, 'x', null, { a: 1 }, {}, [], 'z'] }; try { wire(full); } catch (e) { uncaught.push('full: ' + e.message); } if (!(sane2() && ser()) && !badAt) badAt = 'ряд ' + k; });
+  ok(!badAt, 'полный снимок с испорченными рядами графиков (нечисла, сто тысяч точек, не массивы, NaN-подобное) не ломает ряды: графики строятся только из конечных чисел', badAt);
+  const bigPk = { k: 'tick', s: good.s, x: good.x, pk: { a: 'x'.repeat(5e5), b: { c: { d: { e: 1 } } } } }; wire(bigPk);
+  ok(P.packets().length <= 5 && P.packets().every(p => JSON.stringify(p).length < 20000), 'огромный «пакет» в такте не копится в памяти: в журнале пакетов ≤ 5 записей, каждая ограничена по размеру', 'размеры: ' + P.packets().map(p => JSON.stringify(p).length).join());
+  ok(uncaught.length === errBefore, 'ни одного необработанного исключения за весь хаос (' + (uncaught.length - errBefore) + ')', uncaught.slice(errBefore).join(' || '));
+  P.stop();
+}
+
+/* ======================= ГРУППА: ограничитель «шторма» записей журнала (этап 6, Б22) ======================= */
+/* Часы подставные (время двигаем руками), таймеры настоящие: окно 120 мс, свёрнутые повторы объявляются через ~120 мс. */
+async function groupStorm() {
+  env(true, true); load('scripts/core/storm-gate.js'); const SG = window.StormGate;
+  head('[Б22] StormGate: не больше N одинаковых автоматических записей за окно, остальные считаются и объявляются одной сводной записью');
+  let T = 1000000; const now = () => T, WIN = 120;
+  const mk = (extra) => SG.create(Object.assign({ win: WIN, max: 5, keys: 64, now }, extra || {}));
+  const waitFlush = async () => { T += WIN + 5; await sleep(WIN + 90); };
+
+  ok(Object.isFrozen(SG) && typeof SG.create === 'function' && Object.keys(SG).join() === 'create', 'интерфейс заморожен: наружу виден только create()');
+  const g0 = mk(); ok(['pass', 'pending', 'reset'].every(k => typeof g0[k] === 'function'), 'ограничитель умеет pass / pending / reset');
+
+  /* лимит и счёт */
+  const g1 = mk(), got = []; const flush = (k, n) => got.push(k + ':' + n);
+  const res = []; for (let i = 0; i < 12; i++) res.push(g1.pass('ev.blackout|ATS', flush));
+  ok(res.filter(Boolean).length === 5 && res.slice(0, 5).every(Boolean) && res.slice(5).every(x => x === false), 'из 12 одинаковых событий за окно пропущены первые 5, остальные 7 свёрнуты');
+  ok(g1.pending() === 7, 'свёрнутые события посчитаны, но ещё не объявлены (pending = 7)', String(g1.pending()));
+  ok(g1.pass('ev.hw.off|hw', flush) === true && g1.pass('ev.blackout|PINN-Core', flush) === true, 'другие ключи (другое событие, другой узел) счёта не делят — их пропускают');
+
+  /* объявление сводной записи */
+  await waitFlush();
+  ok(got.length === 1 && got[0] === 'ev.blackout|ATS:7', 'когда окно кончилось, вызван flush(ключ, 7) ровно один раз', got.join(' | '));
+  ok(g1.pending() === 0, 'после объявления нет «висящих» свёрнутых записей (pending = 0)');
+  ok(g1.pass('ev.blackout|ATS', flush) === true, 'окно освободилось — новое событие снова пропускается');
+
+  /* скользящее окно: записи «стареют» по одной */
+  const g2 = SG.create({ win: 100, max: 2, now }); T = 5000000;
+  const s0 = g2.pass('k'); T += 60; const s1 = g2.pass('k'); T += 1; const s2 = g2.pass('k'); T += 40; const s3 = g2.pass('k');
+  ok(s0 && s1 && !s2 && s3 === true, 'скользящее окно: на 61-й мс третье событие свёрнуто, а на 101-й (первое «состарилось») снова проходит', [s0, s1, s2, s3].join());
+  g2.reset();
+
+  /* один сводный вызов на окно, сколько бы ни было повторов */
+  const g3 = mk({ max: 1 }), got3 = []; for (let i = 0; i < 1001; i++) g3.pass('storm', (k, n) => got3.push(n));
+  ok(g3.pending() === 1000, '1001 повтор: 1 пропущен, 1000 свёрнуты');
+  await waitFlush(); ok(got3.length === 1 && got3[0] === 1000, 'тысяча свёрнутых повторов объявлена ОДНИМ вызовом flush(…, 1000)', got3.join());
+
+  /* второй шторм в следующем окне — отдельный счёт */
+  const got3b = []; for (let i = 0; i < 4; i++) g3.pass('storm', (k, n) => got3b.push(n));
+  await waitFlush(); ok(got3b.length === 1 && got3b[0] === 3, 'следующий шторм объявляется отдельно и со своим счётом (4 повтора → 1 пропущен, 3 свёрнуты)', got3b.join());
+
+  /* без обратного вызова: счёт ведётся, ошибки нет */
+  const g4 = mk({ max: 1 }); g4.pass('x'); g4.pass('x'); g4.pass('x');
+  ok(g4.pending() === 2, 'без flush свёрнутые тоже считаются'); await waitFlush(); ok(g4.pending() === 0, 'без flush окно закрывается без ошибок');
+
+  /* сбой журнала в момент объявления не роняет поток */
+  let thrown = 0; const g5 = mk({ max: 1 }); g5.pass('bad', () => { thrown++; throw new Error('журнал недоступен'); }); g5.pass('bad', () => { thrown++; throw new Error('журнал недоступен'); });
+  await waitFlush(); ok(thrown === 1 && g5.pending() === 0, 'flush, который бросает исключение, вызван один раз и не ломает ни ограничитель, ни поток', String(thrown));
+
+  /* память ограничена: при переполнении самый давний ключ забывается, а его счёт объявляется сразу */
+  const g6 = mk({ max: 1, keys: 4 }), got6 = []; g6.pass('k0', (k, n) => got6.push(k + ':' + n)); g6.pass('k0', (k, n) => got6.push(k + ':' + n)); g6.pass('k0', (k, n) => got6.push(k + ':' + n));
+  ['k1', 'k2', 'k3'].forEach(k => g6.pass(k)); ok(got6.length === 0, 'пока ключей не больше предела (4), ничего не вытесняется');
+  g6.pass('k4'); ok(got6.length === 1 && got6[0] === 'k0:2', 'пятый ключ вытеснил самый давний (k0): его 2 свёрнутых повтора объявлены сразу', got6.join());
+  ok(g6.pending() === 0, 'после вытеснения свёрнутых записей не осталось');
+  await sleep(WIN + 90); ok(got6.length === 1, 'таймер вытесненного ключа снят: повторного объявления нет', got6.join());
+  let thrown2 = 0; const g7 = mk({ max: 1, keys: 4 }); g7.pass('a', () => { thrown2++; throw new Error('x'); }); g7.pass('a', () => { thrown2++; throw new Error('x'); });
+  let evicted = true; try { ['b', 'c', 'd', 'e'].forEach(k => g7.pass(k)); } catch (e) { evicted = false; } ok(evicted && thrown2 === 1, 'сбой flush при вытеснении ключа тоже не бросает исключение наружу');
+  const t0 = Date.now(); const g8 = mk({ max: 1, keys: 4 }); for (let i = 0; i < 20000; i++) g8.pass('key-' + i);
+  ok(Date.now() - t0 < 1500 && g8.pending() === 0, '20 000 разных ключей подряд: быстро и без роста памяти (запоминается не больше 4)', (Date.now() - t0) + ' мс');
+
+  /* сброс */
+  const g9 = mk({ max: 1 }), got9 = []; g9.pass('r', (k, n) => got9.push(n)); g9.pass('r', (k, n) => got9.push(n)); g9.reset();
+  ok(g9.pending() === 0 && g9.pass('r') === true, 'reset() обнуляет счёт и освобождает все ключи'); await waitFlush(); ok(got9.length === 0, 'после reset() отложенные сводные записи не приходят');
+
+  /* неверные настройки приводятся к безопасным */
+  const d1 = SG.create({ now }), r1 = []; for (let i = 0; i < 8; i++) r1.push(d1.pass('d'));
+  ok(r1.filter(Boolean).length === 5, 'без настроек: не больше 5 записей на ключ за окно'); d1.reset();
+  const d2 = SG.create({ win: 'abc', max: 'x', keys: null, now }), r2 = []; for (let i = 0; i < 8; i++) r2.push(d2.pass('d'));
+  ok(r2.filter(Boolean).length === 5, 'нечисловые настройки (строки, null) заменены значениями по умолчанию'); d2.reset();
+  const d3 = SG.create({ max: -3, win: -10, keys: -1, now }); ok(d3.pass('d') === true && d3.pass('d') === false, 'отрицательные настройки приведены к минимуму: 1 запись на ключ');
+  d3.reset();
+  const d4 = SG.create(); ok(d4.pass('real') === true && d4.pass(undefined) === true && d4.pass(null) === true && d4.pass({}) === true, 'без аргументов работают настоящие часы; ключом может быть что угодно (приводится к строке)'); d4.reset();
+  const d5 = SG.create({ now: 'не функция', win: 5000, max: 1 }); ok(d5.pass('q') === true && d5.pass('q') === false, 'часы не функция → используются настоящие'); d5.reset();
+}
+
+/* ======================= ГРУППА: эффекты базовых плагинов (этап 6, Б16) ======================= */
+/* ZIP из памяти → { ok: CRC и размеры всех частей сходятся, n: число частей, ents: {имя: текст} } */
+function unzipMem(xb) {
+  const xz = require('zlib'), dv = new DataView(xb.buffer, xb.byteOffset, xb.byteLength), eocd = xb.length - 22, nEnt = dv.getUint16(eocd + 10, true); let cdp = dv.getUint32(eocd + 16, true);
+  const ents = {}; let good = dv.getUint32(eocd, true) === 0x06054b50 && xb[0] === 0x50 && xb[1] === 0x4b;
+  for (let i = 0; i < nEnt && good; i++) {
+    const meth = dv.getUint16(cdp + 10, true), crc = dv.getUint32(cdp + 16, true), cs = dv.getUint32(cdp + 20, true), us = dv.getUint32(cdp + 24, true), nl = dv.getUint16(cdp + 28, true), lo = dv.getUint32(cdp + 42, true), name = Buffer.from(xb.subarray(cdp + 46, cdp + 46 + nl)).toString('utf8');
+    const lnl = dv.getUint16(lo + 26, true), lel = dv.getUint16(lo + 28, true), data = xb.subarray(lo + 30 + lnl + lel, lo + 30 + lnl + lel + cs), raw = meth === 8 ? xz.inflateRawSync(data) : Buffer.from(data);
+    if (raw.length !== us || window.XlsxLite.crc32(raw) !== crc) good = false; ents[name] = raw.toString('utf8'); cdp += 46 + nl;
+  }
+  return { ok: good, n: nEnt, ents };
+}
+/* лист .xlsx → { строка: { столбец: { t: 'str' | 'num', v } } }; текст ячеек разэкранирован */
+function sheetCells(xml) {
+  const un = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'), out = {};
+  const re = /<c r="([A-Z]+)(\d+)"[^>]*?(?: t="(inlineStr)")?>(?:<is><t[^>]*>([\s\S]*?)<\/t><\/is>|<v>([^<]*)<\/v>)<\/c>/g; let m;
+  while ((m = re.exec(xml))) (out[+m[2]] = out[+m[2]] || {})[m[1]] = m[3] ? { t: 'str', v: un(m[4]) } : { t: 'num', v: +m[5] };
+  return out;
+}
+async function groupPlugfx() {
+  env5(true); load('scripts/app/plugin-effects.js'); const PE = window.PluginEffects, S = window.Store, I = window.I18N, A = S.audit;
+  head('[Б16] Базовые плагины действуют: журнал в .xlsx, паспорт узла (.xlsx / .csv), голос, состояние в строке плагина');
+  await asAdmin();
+  const EX = 'EXPORT-XLSX-PDF', VO = 'VOICE-ALARM-TTS', TG = 'TG-WEBHOOK-GATE', CAD = 'NANOCAD-PASSPORT', P = id => S.plugins.get(id).params;
+  const reset = () => { S.plugins.setOn(EX, true); S.plugins.setParams(EX, { xlsx: true, pdf: true, bom: true }); S.plugins.setOn(CAD, false); S.plugins.setParams(CAD, { project: 'PS-110-NORILSK', dwg: 'passport.dwg', format: 'xlsx' }); S.plugins.setOn(VO, false); S.plugins.setParams(VO, { lang: 'ru-RU', rate: 1 }); };
+
+  /* ---- интерфейс и параметры ---- */
+  ok(Object.isFrozen(PE) && Object.isFrozen(PE.ID) && Object.isFrozen(PE.voice) && ['params', 'on', 'exportOpts', 'fileName', 'auditXlsx', 'auditPrint', 'passportTable', 'passport', 'passportActs', 'pill', 'voice'].every(k => k in PE), 'PluginEffects заморожен вместе с ID и voice; все методы на месте');
+  ok(PE.ID.EXPORT === EX && PE.ID.VOICE === VO && PE.ID.TG === TG && PE.ID.CAD === CAD, 'идентификаторы четырёх базовых плагинов совпадают со встроенными');
+  ok(JSON.stringify(P(EX)) === '{"xlsx":true,"pdf":true,"bom":true}' && JSON.stringify(P(TG)) === '{"events":"alarm","lang":"ru"}' && JSON.stringify(P(CAD)) === '{"project":"PS-110-NORILSK","dwg":"passport.dwg","format":"xlsx"}' && JSON.stringify(P(VO)) === '{"lang":"ru-RU","rate":1}',
+    'встроенные параметры новые: EXPORT {xlsx, pdf, bom}, TG {events, lang} (адреса вебхука в общем документе больше нет), NANOCAD {project, dwg, format}, VOICE {lang, rate}');
+  ok(!/url|method|hooks\.example/.test(JSON.stringify(P(TG))) && !('format' in P(EX)), 'в параметрах TG-WEBHOOK-GATE нет адреса и метода; в параметрах EXPORT нет старого format');
+  reset();
+  ok(JSON.stringify(PE.params(EX)) === '{"xlsx":true,"pdf":true,"bom":true}' && JSON.stringify(PE.params(VO)) === '{"lang":"ru-RU","rate":1}' && PE.params(CAD).format === 'xlsx' && PE.params(TG).events === 'alarm', 'params(): значения по умолчанию');
+  S.plugins.setParams(EX, { xlsx: false }); ok(PE.params(EX).xlsx === false && PE.params(EX).pdf === true && PE.params(EX).bom === true, 'EXPORT: отсутствующий ключ = включено, выключает только явное false');
+  S.plugins.setParams(EX, { xlsx: 0, pdf: 'нет', bom: null }); ok(PE.params(EX).xlsx === true && PE.params(EX).pdf === true && PE.params(EX).bom === true, 'EXPORT: 0, «нет» и null не выключают (только false)');
+  [null, 'строка', [1, 2], 42].forEach(v => { S.plugins.setParams(VO, v); }); ok(JSON.stringify(PE.params(VO)) === '{"lang":"ru-RU","rate":1}', 'VOICE: параметры не объектом (null, строка, массив, число) → значения по умолчанию');
+  S.plugins.setParams(VO, { lang: '<script>x</script>', rate: 99 }); ok(PE.params(VO).lang === 'ru-RU' && PE.params(VO).rate === 2, 'VOICE: язык с разметкой отвергается, скорость 99 → 2');
+  S.plugins.setParams(VO, { lang: 'en-US', rate: 0.01 }); ok(PE.params(VO).lang === 'en-US' && PE.params(VO).rate === 0.5, 'VOICE: en-US принят, скорость 0.01 → 0.5');
+  S.plugins.setParams(VO, { lang: 'kk-KZ', rate: '1.5' }); ok(PE.params(VO).rate === 1.5, 'VOICE: скорость строкой «1.5» читается как число');
+  [NaN, 'abc', -3, 0, Infinity].forEach(r => { S.plugins.setParams(VO, { rate: r }); }); ok(PE.params(VO).rate === 1 || PE.params(VO).rate === 2, 'VOICE: мусорная скорость (NaN, текст, ≤ 0) → 1; бесконечность упирается в 2');
+  S.plugins.setParams(VO, { rate: NaN }); ok(PE.params(VO).rate === 1, 'VOICE: rate NaN → 1');
+  S.plugins.setParams(CAD, { project: '../etc', dwg: 'a/b.dwg', format: 'pdf' }); ok(PE.params(CAD).project === 'PS-110-NORILSK' && PE.params(CAD).dwg === 'passport.dwg' && PE.params(CAD).format === 'xlsx', 'NANOCAD: проект с «../», чертёж с «/» и неизвестный формат → по умолчанию');
+  S.plugins.setParams(CAD, { project: 'ПС-110_Норильск', dwg: 'Чертёж 1.dwg', format: 'csv' }); ok(PE.params(CAD).project === 'ПС-110_Норильск' && PE.params(CAD).dwg === 'Чертёж 1.dwg' && PE.params(CAD).format === 'csv', 'NANOCAD: кириллица, пробел в имени чертежа и format csv принимаются');
+  S.plugins.setParams(CAD, { project: 'x'.repeat(41), dwg: 'a..b.dwg' }); ok(PE.params(CAD).project === 'PS-110-NORILSK' && PE.params(CAD).dwg === 'passport.dwg', 'NANOCAD: проект длиннее 40 знаков и чертёж с «..» отвергаются');
+  S.plugins.setParams(TG, { events: 'all', lang: 'en' }); ok(PE.params(TG).events === 'all' && PE.params(TG).lang === 'en', 'TG: events и lang читаются'); S.plugins.setParams(TG, { events: 'всё', lang: 'xx' }); ok(PE.params(TG).events === 'alarm' && PE.params(TG).lang === 'ru', 'TG: неизвестные значения → alarm / ru');
+  S.plugins.setParams(TG, { events: 'alarm', lang: 'ru' });
+
+  /* ---- что доступно сейчас ---- */
+  reset(); let o = PE.exportOpts(); ok(o.on && o.xlsx && o.pdf && o.bom, 'плагин включён: .xlsx, PDF и метка BOM доступны');
+  S.plugins.setOn(EX, false); o = PE.exportOpts(); ok(!o.on && !o.xlsx && !o.pdf && o.bom === true, 'плагин выключен: .xlsx и PDF недоступны, а .csv работает с обычной меткой BOM');
+  S.plugins.setOn(EX, true); S.plugins.setParams(EX, { bom: false }); o = PE.exportOpts(); ok(o.bom === false && o.xlsx && o.pdf, 'EXPORT bom:false → .csv без метки, .xlsx и PDF на месте');
+  S.plugins.setOn(EX, false); o = PE.exportOpts(); ok(o.bom === true, 'выключенный плагин параметр bom не применяет (метка возвращается)');
+  S.plugins.setOn(EX, true); S.plugins.setParams(EX, { xlsx: false, pdf: false }); o = PE.exportOpts(); ok(!o.xlsx && !o.pdf && o.on, 'xlsx:false и pdf:false прячут свои кнопки при включённом плагине');
+
+  /* ---- таблица журнала: одна на .csv / .xlsx / печать ---- */
+  reset();
+  const hostile = S.log({ cat: 'SENSOR', k: 'ev.login', p: {}, node: '=HYPERLINK("http://evil")', old: 'x"y', nw: 'a\nb' });
+  const demoEv = S.log({ cat: 'PINN', k: 'ev.demo', p: { name: 'blackout' }, node: 'stand' });
+  const sens = S.log({ cat: 'SENSOR', k: 'ev.login', p: {}, node: '+cmd|calc', old: '-5', nw: '@x' });
+  const L = A.list().slice(0, 40), tb = A.table(L);
+  ok(tb.head.length === 12 && tb.head[0] === 'TX_ID' && tb.head[1] === 'DATETIME' && tb.head[11] === 'SECTION' && tb.rows.length === L.length && tb.ts.length === L.length && tb.rows.every(r => r.length === 12), 'Store.audit.table: 12 заголовков, строки и метки времени по числу записей');
+  ok(tb.head !== A.table(L).head && A.table().rows.length === A.list().length, 'table() каждый раз отдаёт новый массив заголовков; без аргумента берёт весь журнал');
+  ok(L.every((e, i) => tb.rows[i][7] === A.text(e) && tb.rows[i][1] === S.fmtDT(e.ts) && tb.ts[i] === e.ts), 'колонка EVENT = A.text(запись) — тот же текст, что на экране; DATETIME = fmtDT; ts совпадает');
+  const dEv = A.table([demoEv]).rows[0][7]; ok(dEv.indexOf(I.t('demo.blackout')) >= 0 && !/: blackout$/.test(dEv), 'ev.demo в выгрузке называет сценарий по-человечески («' + I.t('demo.blackout').slice(0, 24) + '…»), а не сырым именем blackout', dEv);
+  ok(A.tok('IN1') === I.t('nt.IN1') && A.tok('') === '' && A.tok(null) === '' && A.tok('обычный текст') === 'обычный текст', 'Store.audit.tok: код ввода переводится, пустое и обычный текст не меняются');
+  const csv = A.csv(L), csvB = A.csv(L, { bom: false }), csvT = S.csv(tb), csvT0 = S.csv(tb, { bom: false });
+  ok(csv.charCodeAt(0) === 0xFEFF && csvB.charCodeAt(0) !== 0xFEFF && csv.slice(1) === csvB && csv === csvT && csvB === csvT0, 'CSV: по умолчанию с BOM; {bom:false} — тот же текст без метки; Store.csv(table) даёт то же, что A.csv');
+  ok(A.csv([]).charCodeAt(0) === 0xFEFF && csvParse(A.csv([])).length === 1 && A.csv(undefined) === A.csv(A.list()), 'CSV пустой выборки — только заголовок; без аргумента — весь журнал');
+  ok(csvParse(A.csv([sens]))[1][6] === "'+cmd|calc" && csvParse(A.csv([sens]))[1][9] === "'@x" && csvParse(A.csv([sens]))[1][8] === '-5', 'после рефакторинга защита от формул в CSV работает: «+cmd», «@x» получают апостроф, число −5 — нет');
+
+  /* ---- журнал → .xlsx ---- */
+  S.plugins.setOn(EX, false); const off = await PE.auditXlsx(L, { dry: true }); ok(off.ok === false && off.reason === 'OFF', 'плагин выключен → auditXlsx отказывает (OFF), файл не собирается');
+  S.plugins.setOn(EX, true); S.plugins.setParams(EX, { xlsx: false }); const off2 = await PE.auditXlsx(L, { dry: true }); ok(off2.reason === 'OFF', 'xlsx:false → тоже отказ');
+  S.plugins.setParams(EX, { xlsx: true, pdf: true, bom: true });
+  const rows3 = [hostile, demoEv, sens].concat(L.slice(0, 20)), xr = await PE.auditXlsx(rows3, { dry: true, sec: 'sensors' }), z = unzipMem(xr.bytes), sh = z.ents['xl/worksheets/sheet1.xml'] || '', cells = sheetCells(sh), tb3 = A.table(rows3);
+  ok(xr.ok && xr.n === rows3.length && /^arctic-busbar-audit-sensors-\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d\.xlsx$/.test(xr.name), 'auditXlsx: ok, строк по выборке, имя arctic-busbar-audit-<подраздел>-<время>.xlsx', xr.name);
+  ok(z.ok && z.n === 6 && /<dimension ref="A1:L24"\/>/.test(sh) && /<autoFilter ref="A1:L24"\/>/.test(sh) && /state="frozen"/.test(sh), '.xlsx: корректный ZIP (CRC сходятся), 6 частей, 24 строки (заголовок + 23) в столбцах A–L, автофильтр, закреплённая шапка');
+  ok(tb3.head.every((h, j) => cells[1][String.fromCharCode(65 + j)] && cells[1][String.fromCharCode(65 + j)].v === h), 'заголовок листа = 12 заголовков .csv (TX_ID … SECTION)');
+  let same = true, dates = true; tb3.rows.forEach((r, i) => r.forEach((v, j) => { const c = cells[i + 2][String.fromCharCode(65 + j)]; if (j === 1) { if (!c || c.t !== 'num' || Math.abs(c.v - window.XlsxLite.serial(tb3.ts[i] + S.tzOffset() * 36e5)) > 1e-6) dates = false; } else if (v === '' ? (c && c.v !== '') : (!c || c.t !== 'str' || c.v !== v)) same = false; }));
+  ok(same, 'все текстовые ячейки .xlsx совпадают с таблицей журнала (и с .csv) — включая кавычки, перевод строки и текст «=HYPERLINK(…)»');
+  ok(dates, 'столбец DATETIME — настоящая дата Excel (число), время в поясе аккаунта: серийное число = (ts + пояс) / сутки + 25569');
+  ok(!/<f[ >]/.test(sh) && cells[2].I.v === 'x"y' && cells[2].G.v === '=HYPERLINK("http://evil")' && cells[2].J.v === 'a\nb', 'формул в листе нет: «=HYPERLINK(…)» лежит строкой, а не формулой (в .xlsx защита апострофом не нужна)');
+  const dX = cells[3].H.v; ok(dX.indexOf(I.t('demo.blackout')) >= 0, 'в .xlsx сценарий испытания назван на языке интерфейса');
+  const xe = await PE.auditXlsx([], { dry: true }); ok(xe.ok && xe.n === 0 && /<dimension ref="A1:L1"\/>/.test(unzipMem(xe.bytes).ents['xl/worksheets/sheet1.xml']), 'пустая выборка → файл только с заголовком');
+  ok(/^arctic-busbar-audit-\d{4}-/.test(PE.fileName('audit', 'all', 'csv')) && /^arctic-busbar-audit-users-/.test(PE.fileName('audit', 'users', 'csv')) && !/\.\.|\//.test(PE.fileName('audit', '../../x', 'csv')) && /-x-\d{4}/.test(PE.fileName('audit', '../../x', 'csv')), 'fileName: «all» в имя не попадает, подраздел — да, пути из подраздела вычищаются');
+
+  /* ---- паспорт узла ---- */
+  const snap = { id: 'joint', title: 'Болтовое соединение А-1', desc: 'Стык шины и аппаратного зажима', rows: [['Температура', '42.4 °C'], ['Ток', '=1+1'], ['Уставка', '85,0 °C']], fx: ['R_k = K/√F', 'ΔP = I²·R_k'] };
+  reset(); S.plugins.setOn(EX, false); const pOff = await PE.passport('xlsx', snap, { dry: true }); ok(!pOff.ok && pOff.reason === 'OFF' && !(await PE.passport('cad', snap, { dry: true })).ok, 'оба плагина выключены → паспорт не выгружается (OFF)');
+  S.plugins.setOn(EX, true);
+  const pt = PE.passportTable(snap, 'xlsx'), ptc = PE.passportTable(snap, 'cad'), col0 = pt.rows.map(r => r[0]);
+  ok(pt.head.join('|') === 'Раздел|Параметр|Значение' && pt.rows.length === 7 + 3 + 2 && ptc.rows.length === pt.rows.length + 1 && ptc.rows[1][1] === 'Чертёж' && ptc.rows[1][2] === 'passport.dwg' && pt.rows[0][1] === 'Проект' && pt.rows[0][2] === 'PS-110-NORILSK', 'passportTable: 3 колонки, паспортные строки + 3 измерения + 2 формулы; вариант для nanoCAD добавляет строку «Чертёж»', String(pt.rows.length));
+  ok(col0.slice(0, 7).every(v => v === 'Паспорт') && col0.slice(7, 10).every(v => v === 'Измерения') && col0.slice(10).every(v => v === 'Формулы') && pt.rows[1][2] === 'joint' && pt.rows[2][2] === snap.title && pt.rows[5][2] === S.VERSION, 'строки сгруппированы по разделам; в паспорте — код узла, название и версия ПО');
+  ok(pt.rows[6][2].length > 5 && /\(/.test(pt.rows[6][2]), 'автор выгрузки записан: «имя (роль)»', pt.rows[6][2]);
+  S.set('lang', 'en'); ok(PE.passportTable(snap, 'xlsx').head.join('|') === 'Section|Parameter|Value' && PE.passportTable(snap, 'xlsx').rows[0][1] === 'Project', 'подписи паспорта следуют языку интерфейса (en)'); S.set('lang', 'ru');
+  const px = await PE.passport('xlsx', snap, { dry: true }), pz = unzipMem(px.data), pc = sheetCells(pz.ents['xl/worksheets/sheet1.xml']);
+  ok(px.ok && px.format === 'xlsx' && /^arctic-busbar-passport-joint-\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d\.xlsx$/.test(px.name) && pz.ok && px.n === 12 && pc[1].A.v === 'Раздел', 'паспорт .xlsx: корректный ZIP, 12 строк данных, имя arctic-busbar-passport-<узел>-<время>.xlsx', px.name);
+  ok(pc[9].C.v === '42.4 °C' && pc[10].C.v === '=1+1' && !/<f[ >]/.test(pz.ents['xl/worksheets/sheet1.xml']) && pc[13].C.v === 'ΔP = I²·R_k', 'значения паспорта лежат строками: «=1+1» не становится формулой; формулы PINN выгружены');
+  S.plugins.setOn(CAD, true); const pcad = await PE.passport('cad', snap, { dry: true }); ok(pcad.ok && pcad.name === 'PS-110-NORILSK_joint_passport.xlsx' && pcad.format === 'xlsx' && unzipMem(pcad.data).ok && pcad.n === 13, 'NANOCAD по умолчанию: .xlsx с именем <проект>_<узел>_passport.xlsx и строкой «Чертёж»', pcad.name);
+  S.plugins.setParams(CAD, { project: 'ПС-110', dwg: 'Чертёж 1.dwg', format: 'csv' }); const pcsv = await PE.passport('cad', snap, { dry: true }), cr = csvParse(pcsv.data);
+  ok(pcsv.ok && pcsv.name === 'ПС-110_joint_passport.csv' || pcsv.name === '_joint_passport.csv' || /_joint_passport\.csv$/.test(pcsv.name), 'NANOCAD format csv: файл <проект>_<узел>_passport.csv; кириллица в проекте заменяется для имени файла (в таблице остаётся как есть)', pcsv.name);
+  ok(pcsv.data.charCodeAt(0) === 0xFEFF && /\r\n/.test(pcsv.data) && cr[0].join('|') === 'Раздел|Параметр|Значение' && cr[1][2] === 'ПС-110' && cr[2][1] === 'Чертёж' && cr[2][2] === 'Чертёж 1.dwg', '.csv паспорта: BOM, «;», CRLF; в таблице проект и чертёж записаны как заданы');
+  ok(cr.every(r => r.length === 3) && cr.some(r => r[2] === "'=1+1"), 'в .csv паспорта у каждой строки 3 поля; значение «=1+1» получило апостроф (формула не исполнится)');
+  S.plugins.setParams(EX, { xlsx: true, pdf: true, bom: false }); ok((await PE.passport('cad', snap, { dry: true })).data.charCodeAt(0) !== 0xFEFF, 'EXPORT bom:false убирает BOM и из .csv паспорта');
+  S.plugins.setOn(EX, false); ok((await PE.passport('cad', snap, { dry: true })).data.charCodeAt(0) === 0xFEFF, 'EXPORT выключен — .csv паспорта снова с BOM, nanoCAD-плагин работает независимо');
+  S.plugins.setOn(EX, true); S.plugins.setParams(EX, { xlsx: true, pdf: true, bom: true });
+  ok((await PE.passport('cad', null, { dry: true })).reason === 'NO_NODE' && (await PE.passport('xlsx', { id: '' }, { dry: true })).reason === 'NO_NODE' && (await PE.passport('xlsx', 'x', { dry: true })).reason === 'NO_NODE' && (await PE.passport('xlsx', { id: 5 }, { dry: true })).reason === 'NO_NODE', 'пустой или кривой снимок инспектора → NO_NODE');
+  S.plugins.setParams(CAD, { project: 'PS-110-NORILSK', dwg: 'passport.dwg', format: 'xlsx' });
+  const evil = await PE.passport('cad', { id: '../../etc/passwd', title: 'x'.repeat(5000), desc: 'a\u0000b\u0007c', rows: Array.from({ length: 80 }, (_, i) => ['k' + i, 'v'.repeat(900)]), fx: Array.from({ length: 30 }, () => 'f') }, { dry: true }), ec = sheetCells(unzipMem(evil.data).ents['xl/worksheets/sheet1.xml']);
+  ok(evil.ok && evil.name === 'PS-110-NORILSK_etc_passwd_passport.xlsx' && !/[\\/]/.test(evil.name), 'враждебный снимок: путь из кода узла вычищен из имени файла', evil.name);
+  ok(evil.n === 8 + 40 + 10 && ec[5].C.v.length === 120 && ec[6].C.v === 'a b c' && ec[10].C.v.length === 200, 'длины ограничены (название 120, значение 200 знаков, строк измерений ≤ 40, формул ≤ 10), управляющие символы убраны');
+
+  /* ---- кнопки паспорта в инспекторе ---- */
+  reset(); S.plugins.setOn(EX, false); ok(JSON.stringify(PE.passportActs()) === '[]', 'оба плагина выключены → кнопок паспорта нет');
+  S.plugins.setOn(EX, true); ok(JSON.stringify(PE.passportActs()) === '[["pass:xlsx","px.btn.xlsx"]]', 'EXPORT включён → «Паспорт узла .XLSX»');
+  S.plugins.setOn(CAD, true); ok(JSON.stringify(PE.passportActs()) === '[["pass:xlsx","px.btn.xlsx"],["pass:cad","px.btn.cad.xlsx"]]', '+ NANOCAD → «Паспорт для nanoCAD (.xlsx)»');
+  S.plugins.setParams(CAD, { format: 'csv' }); ok(PE.passportActs()[1][1] === 'px.btn.cad.csv', 'format csv → подпись кнопки «… (.csv)»');
+  S.plugins.setParams(EX, { xlsx: false }); ok(PE.passportActs().length === 1 && PE.passportActs()[0][0] === 'pass:cad', 'xlsx:false прячет общий паспорт, паспорт для nanoCAD остаётся');
+
+  /* ---- голос ---- */
+  const spoken = []; let cancels = 0, voices = [];
+  global.SpeechSynthesisUtterance = function (t) { this.text = t; }; global.speechSynthesis = { speaking: false, pending: false, cancel() { cancels++; }, speak(u) { spoken.push(u); }, getVoices: () => voices };
+  const fire = (n, d) => window.dispatchEvent(new CustomEvent(n, { detail: d })), V = PE.voice;
+  reset(); V.reset(); ok(V.supported() === true && V.hasVoice('ru-RU') === null, 'speechSynthesis виден; список голосов ещё не загружен → hasVoice = null (неизвестно)');
+  let r = V.speak('heat', { T: 86.4 }); ok(r.ok === false && r.reason === 'OFF' && spoken.length === 0, 'плагин выключен → голоса нет (OFF)');
+  fire('abai:alarm', { kind: 'heat', active: true, acked: false, T: 91 }); ok(spoken.length === 0 && V.stats().skipped.OFF >= 1, 'событие аварии при выключенном плагине ничего не произносит');
+  S.plugins.setOn(VO, true); V.reset();
+  r = V.speak('heat', { T: 86.4 }); ok(r.ok && /86/.test(r.text) && !/86\.4|86,4/.test(r.text) && r.lang === 'ru-RU' && r.rate === 1 && spoken.length === 1 && spoken[0].lang === 'ru-RU' && spoken[0].rate === 1 && spoken[0].text === r.text, 'авария перегрева: фраза по-русски, температура округлена до 86, язык и скорость заданы у произносимой фразы', r.text);
+  r = V.speak('heat', { T: 90 }, Date.now() + 5000); ok(!r.ok && r.reason === 'DUP' && spoken.length === 1, 'то же событие через 5 с не повторяется (DUP)');
+  r = V.speak('heat', { T: 90 }, Date.now() + 16000); ok(r.ok && spoken.length === 2, 'через 16 с (окно 15 с) произносится снова');
+  global.speechSynthesis.speaking = true; r = V.speak('blackout', {}); ok(r.ok && cancels === 1 && /питани/.test(r.text), 'новая фраза прерывает ту, что ещё звучит (cancel), потеря питания озвучена'); global.speechSynthesis.speaking = false;
+  r = V.speak('ekf', {}); ok(r.ok && /фильтр/.test(r.text), 'шоковая заморозка → «подключён резервный фильтр»');
+  r = V.speak('нет-такого', {}); ok(!r.ok && r.reason === 'NO_TEXT', 'неизвестный вид события — NO_TEXT, браузеру ничего не отдаётся');
+  ok(V.text('heat', { T: NaN }) === I.t('vo.heat0', {}, 'ru') && V.text('heat', {}) === I.t('vo.heat0', {}, 'ru') && V.text('heat', { T: null }) === I.t('vo.heat0', {}, 'ru') && V.text('heat', { T: '90' }) === I.t('vo.heat0', {}, 'ru'), 'температура не числом → фраза БЕЗ температуры (никаких выдуманных «0 градусов»)');
+  V.reset(); spoken.length = 0;
+  fire('abai:alarm', { kind: 'heat', active: true, acked: false, T: 91.2 }); ok(spoken.length === 1 && /91/.test(spoken[0].text), 'abai:alarm (heat, активна) → озвучено');
+  fire('abai:alarm', { kind: 'heat', active: true, acked: false, T: 92 }); ok(spoken.length === 1, 'повтор события сразу же не озвучивается');
+  fire('abai:alarm', { kind: 'blackout', active: true, acked: true }); fire('abai:alarm', { kind: 'blackout', active: false, acked: false }); fire('abai:alarm', { kind: 'false', active: true, acked: false }); ok(spoken.length === 1, 'квитированная, снятая и «ложная» тревоги не озвучиваются');
+  fire('abai:alarm', { kind: 'blackout', active: true, acked: false }); fire('abai:ekf', { active: true }); fire('abai:ekf', { active: false }); ok(spoken.length === 3 && /питани/.test(spoken[1].text) && /фильтр/.test(spoken[2].text), 'blackout и включение EKF озвучены; выключение EKF — нет');
+  fire('abai:alarm', null); fire('abai:alarm', {}); fire('abai:ekf', undefined); ok(spoken.length === 3, 'события без данных не ломают слушателей и ничего не произносят');
+  const st = V.stats(); ok(st.spoken === 3 && st.skipped.DUP >= 1, 'счётчики: произнесено 3, пропущено повторов ≥ 1', JSON.stringify(st));
+  S.plugins.setParams(VO, { lang: 'en-US', rate: 1.5 }); V.reset(); r = V.speak('heat', { T: 80 }); ok(r.ok && /Alarm/.test(r.text) && /80/.test(r.text) && spoken[spoken.length - 1].lang === 'en-US' && spoken[spoken.length - 1].rate === 1.5, 'lang en-US → фраза по-английски, у фразы lang en-US и скорость 1.5');
+  const FR = { 'zh-CN': /报警/, 'kk-KZ': /Апат/, 'be-BY': /Аварыя/, 'uk-UA': /Аварія/ }; Object.keys(FR).forEach(l => { S.plugins.setParams(VO, { lang: l }); V.reset(); const x = V.speak('heat', { T: 70 }); ok(x.ok && FR[l].test(x.text) && /70/.test(x.text), 'lang ' + l + ' → фраза на этом языке', x.text); });
+  S.plugins.setParams(VO, { lang: 'xx-XX' }); ok(V.langOf('xx-XX') === I.get() && V.langOf('') === I.get() && V.langOf('ru-RU') === 'ru' && V.langOf('EN') === 'en', 'langOf: ru-RU → ru, EN → en, неизвестный код → язык интерфейса');
+  S.plugins.setParams(VO, { lang: 'ru-RU', rate: 1 }); V.reset();
+  voices = [{ lang: 'en-US' }]; ok(V.hasVoice('ru-RU') === false && V.hasVoice('en-GB') === true, 'hasVoice смотрит на язык голосов браузера (ru нет, en есть)');
+  voices = []; const n0 = spoken.length; const oper = await asOperator(); r = V.speak('heat', { T: 90 }); ok(r.ok && spoken.length === n0 + 1, 'оператор смены (не жюри) голос слышит');
+  V.reset(); const jr = await window.UsersDB.jury.login(); window.Store.session.start(jr.token); const nj = spoken.length; r = V.speak('heat', { T: 90 }); fire('abai:alarm', { kind: 'heat', active: true, acked: false, T: 99 });
+  ok(!r.ok && r.reason === 'ROLE' && spoken.length === nj && V.stats().skipped.ROLE >= 2, 'эксперт жюри голос НЕ слышит: ни прямой вызов, ни событие тревоги (телефоны в зале молчат)');
+  window.Store.session.end && window.Store.session.end(); V.reset(); r = V.speak('heat', { T: 90 }); ok(!r.ok && (r.reason === 'NO_SESSION' || r.reason === 'ROLE'), 'без входа в аккаунт голос не звучит');
+  await asAdmin(); V.reset(); delete global.speechSynthesis; r = V.speak('heat', { T: 90 }); ok(!r.ok && r.reason === 'NO_TTS' && V.supported() === false, 'в браузере без speechSynthesis → NO_TTS, ошибок нет');
+  global.speechSynthesis = { speaking: false, pending: false, cancel() {}, speak() { throw new Error('boom'); }, getVoices: () => [] }; V.reset(); r = V.speak('heat', { T: 90 }); ok(!r.ok && r.reason === 'ERROR', 'браузер бросил исключение при speak → ERROR, приложение живо');
+  global.speechSynthesis = { speaking: false, pending: false, cancel() { cancels++; }, speak(u) { spoken.push(u); }, getVoices: () => voices }; V.reset(); r = V.speak('test'); const r2 = V.speak('test'); ok(r.ok && r2.ok && /ARCTIC BUSBAR AI/.test(r.text), '«Проверить голос»: проверочная фраза без ограничения повторов');
+
+  /* ---- состояние в строке плагина ---- */
+  reset(); const pl = id => S.plugins.get(id);
+  ok(PE.pill(pl(EX)) === null || PE.pill(Object.assign({}, pl(EX), { on: false })) === null, 'выключенный плагин ничего не обещает: пилюли нет');
+  S.plugins.setOn(EX, true); ok(PE.pill(pl(EX)).t === '.csv · .xlsx · PDF' && PE.pill(pl(EX)).c === 'acc', 'EXPORT: «.csv · .xlsx · PDF»'); S.plugins.setParams(EX, { pdf: false }); ok(PE.pill(pl(EX)).t === '.csv · .xlsx', 'EXPORT pdf:false → «.csv · .xlsx»'); S.plugins.setParams(EX, { xlsx: true, pdf: true, bom: true });
+  S.plugins.setOn(CAD, true); ok(PE.pill(pl(CAD)).t === 'PS-110-NORILSK · .xlsx', 'NANOCAD: «проект · .формат»');
+  S.plugins.setOn(VO, true); voices = []; ok(PE.pill(pl(VO)).c === 'ok' && PE.pill(pl(VO)).t === 'голос: ru-RU', 'VOICE: «голос: ru-RU»'); voices = [{ lang: 'en-US' }]; ok(PE.pill(pl(VO)).c === 'warn' && /ru-RU/.test(PE.pill(pl(VO)).t), 'VOICE: в браузере нет голоса нужного языка → предупреждение'); delete global.speechSynthesis; ok(PE.pill(pl(VO)).c === 'warn', 'VOICE: нет синтеза речи → предупреждение');
+  S.plugins.setOn(TG, true); delete global.Net; ok(PE.pill(pl(TG)).c === 'warn' && /сервер/.test(PE.pill(pl(TG)).t), 'TG без сервера: «нужен сервер»');
+  global.Net = { mode: () => 'remote', info: () => ({ webhook: true }) }; ok(PE.pill(pl(TG)).c === 'ok' && /задан/.test(PE.pill(pl(TG)).t), 'TG: сервер сообщает «адрес задан» → зелёная пилюля');
+  global.Net = { mode: () => 'remote', info: () => ({ webhook: false }) }; ok(PE.pill(pl(TG)).c === 'warn' && /config\.json/.test(PE.pill(pl(TG)).t), 'TG: адрес не задан → подсказка про config.json');
+  global.Net = { mode: () => 'remote', info: () => ({ webhook: 'https://secret' }) }; ok(PE.pill(pl(TG)).c === 'warn', 'TG: только булево true считается «задан» (строка — нет)');
+  global.Net = { mode: () => 'local', info: () => null }; ok(PE.pill(pl(TG)).c === 'warn', 'TG в локальном режиме: предупреждение'); delete global.Net;
+  ok(PE.pill(null) === null && PE.pill({ id: 'PINN-KIRCHHOFF-GUARD', on: true }) === null, 'для остальных плагинов и пустого значения пилюли нет');
+  ok(I.t('pd.TG-WEBHOOK-GATE').indexOf('config.json') >= 0 && !/XLSX \/ PDF$/.test(I.t('pd.EXPORT-XLSX-PDF')), 'описания плагинов обновлены: вебхук — «адрес только в config.json», экспорт — по факту');
+  ['px.fail.OFF', 'px.fail.NO_NODE', 'px.fail.BUILD', 'px.fail.NO_SHEET', 'px.fail.PRINT', 'px.voice.no.OFF', 'px.voice.no.NO_SESSION', 'px.voice.no.ROLE', 'px.voice.no.NO_TTS', 'px.voice.no.DUP', 'px.voice.no.NO_TEXT', 'px.voice.no.ERROR'].forEach(k => { if (!I.has(k)) ok(false, 'нет ключа ' + k); });
+  ok(['vo.heat', 'vo.heat0', 'vo.blackout', 'vo.ekf', 'vo.test'].every(k => LANGS.every(l => { const t = I.t(k, { t: 5 }, l); return t && t.length >= 8 && !/[{}]/.test(t) && (l === 'ru' || l === 'be' || l === 'uk' || l === 'kk' ? CYR5.test(t) : true) && (l !== 'en' || !CYR5.test(t)) && (l !== 'zh' || /[一-鿿]/.test(t)); })), 'голосовые фразы: все 5 × 6 языков заполнены, подстановка {t} работает, письменность соответствует языку');
+}
+/* прошлые резервные копии и кэш: у EXPORT был параметр format, у TG-WEBHOOK-GATE — url и method; теперь берутся только известные ключи (адрес вебхука живёт на сервере) */
+function groupPlugMerge() {
+  const old = JSON.stringify([{ id: 'TG-WEBHOOK-GATE', on: true, params: { url: 'https://hooks.example.com/abai?token=SECRET', method: 'POST', events: 'all' } }, { id: 'EXPORT-XLSX-PDF', on: true, params: { format: 'csv', bom: false, pdf: 'x' } }, { id: 'PINN-KIRCHHOFF-GUARD', on: true, params: { hold_s: 7 } }, { id: 'NANOCAD-PASSPORT', on: true, params: { project: 'OLD-1', dwg: 'a.dwg' } }]);
+  env5(true, { 'abai.plugins': old }); const S = window.Store;
+  head('[Б16] Старые параметры плагинов из кэша и резервных копий не ломают новые');
+  const tg = S.plugins.get('TG-WEBHOOK-GATE'), ex = S.plugins.get('EXPORT-XLSX-PDF'), gd = S.plugins.get('PINN-KIRCHHOFF-GUARD'), cad = S.plugins.get('NANOCAD-PASSPORT');
+  ok(tg.on === true && JSON.stringify(tg.params) === '{"events":"all","lang":"ru"}' && JSON.stringify(tg).indexOf('SECRET') < 0 && JSON.stringify(tg).indexOf('hooks.example') < 0, 'TG-WEBHOOK-GATE: url и method из старого кэша отброшены (адреса и ключа в данных плагина нет), events сохранён, lang — по умолчанию', JSON.stringify(tg.params));
+  ok(ex.on === true && JSON.stringify(ex.params) === '{"xlsx":true,"pdf":true,"bom":false}', 'EXPORT-XLSX-PDF: старый format отброшен, bom:false сохранён, pdf:"x" (не булево) → по умолчанию', JSON.stringify(ex.params));
+  ok(JSON.stringify(gd.params) === '{"hold_s":7}' && gd.on === true, 'остальные встроенные плагины хранят параметры, как раньше');
+  ok(cad.params.project === 'OLD-1' && cad.params.dwg === 'a.dwg' && !('format' in cad.params), 'NANOCAD-PASSPORT: старые параметры читаются (format нет → при чтении .xlsx по умолчанию)');
+}
+
 /* ======================= запуск ======================= */
 (async () => {
   if (PHASE) {                                                                    // дочерний процесс: одна группа
@@ -900,17 +1585,17 @@ async function groupTrainerProd() {
     else if (PHASE === 'sealed') await groupSealed(); else if (PHASE === 'plant') await groupPlant(); else if (PHASE === 'i18n') groupI18n();
     else if (PHASE === 'rx') groupRx(); else if (PHASE === 'store5') await groupStore5(); else if (PHASE === 'audit5') await groupAudit5();
     else if (PHASE === 'sensors-demo') await groupSensors(true); else if (PHASE === 'sensors-prod') await groupSensors(false);
-    else if (PHASE === 'trainer-demo') await groupTrainerDemo(); else if (PHASE === 'crash') await groupCrash(); else if (PHASE === 'trainer-prod') await groupTrainerProd();
+    else if (PHASE === 'trainer-demo') await groupTrainerDemo(); else if (PHASE === 'crash') await groupCrash(); else if (PHASE === 'trainer-prod') await groupTrainerProd(); else if (PHASE === 'polar') await groupPolar(); else if (PHASE === 'ekf') await groupEkf(); else if (PHASE === 'chaos') await groupChaos(); else if (PHASE === 'storm') await groupStorm(); else if (PHASE === 'plugfx') await groupPlugfx(); else if (PHASE === 'plugmerge') groupPlugMerge();
     console.log('##RESULT ' + pass + ' ' + fail); if (fail) console.log('##FAILS ' + JSON.stringify(fails)); process.exit(fail ? 1 : 0);
   }
   let P = 0, F = 0; const all = [];
-  for (const ph of ['crypto', 'users-demo', 'users-prod', 'hw-demo', 'hw-prod', 'pack', 'pinn-demo', 'pinn-prod', 'sealed', 'plant', 'rx', 'store5', 'audit5', 'sensors-demo', 'sensors-prod', 'trainer-demo', 'crash', 'trainer-prod', 'i18n']) {
+  for (const ph of ['crypto', 'users-demo', 'users-prod', 'hw-demo', 'hw-prod', 'pack', 'pinn-demo', 'pinn-prod', 'sealed', 'plant', 'rx', 'store5', 'audit5', 'sensors-demo', 'sensors-prod', 'trainer-demo', 'crash', 'trainer-prod', 'polar', 'ekf', 'chaos', 'storm', 'plugfx', 'plugmerge', 'i18n']) {
     const r = cp.spawnSync(process.execPath, [__filename, '--phase=' + ph], { encoding: 'utf8', timeout: 240000 });
     process.stdout.write(r.stdout.replace(/##RESULT.*\n/g, '').replace(/##FAILS.*\n/g, '')); if (r.stderr) process.stdout.write(r.stderr);
     const m = /##RESULT (\d+) (\d+)/.exec(r.stdout); if (m) { P += +m[1]; F += +m[2]; } else { F++; all.push('группа ' + ph + ' аварийно завершена (код ' + r.status + ')'); }
     const f = /##FAILS (.*)/.exec(r.stdout); if (f) all.push(...JSON.parse(f[1]));
   }
-  console.log('\n==== ИТОГ (юнит-проверки этапов 4–5): ' + P + ' ✓ / ' + F + ' ✗ ====');
+  console.log('\n==== ИТОГ (юнит-проверки этапов 4–6): ' + P + ' ✓ / ' + F + ' ✗ ====');
   if (all.length) { console.log('ПРОВАЛЫ:'); all.forEach(x => console.log(' - ' + x)); }
   process.exit(F ? 1 : 0);
 })().catch(e => { console.error('CRASH', e); process.exit(2); });

@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/hardware-ui.js  (ЭТАП 3: окно «Подключение оборудования»)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/hardware-ui.js  (ЭТАП 3: окно «Подключение оборудования»)
    Интерфейс поверх HardwareLink (транспорт) и PINN (источник данных). Открывается кнопками [data-open="hardware"]: чип «PINN Core» в статус-баре, плашка OFFLINE
    в матрице датчиков, раздел «Оборудование» в настройках. В боевой сборке (DEMO_MODE=false) при первом входе в сессию окно появляется само.
    Окно: статус канала · «Поиск устройств COM / I²C» (Web Serial: выбор порта ESP32) · список портов с кнопкой «Подключить» · найденные на шине I²C MLX90614 / INA219 / MPU6050 ·
@@ -8,7 +8,10 @@
    ЭТАП 5: блок «Автораспознавание датчиков (Plug-and-Play)»: карточка на каждый распознанный датчик (Store.sensors) с цепочкой «модель и шина → роль → формула PINN → узел топологии»,
    точностью / диапазоном / единицами и признаком «данные идут». В DEMO_MODE — кнопка «Подключить и распознать датчик» (имитация горячего подключения, шаги цепочки загораются по очереди);
    в боевой сборке кнопки нет. Кнопка «Забыть» — только с правом CAN_EDIT_PINN. Логика распознавания — sensor-autodetect.js (здесь только отрисовка).
-   API: window.HardwareUI = { open, refresh, devices, renderPnp } */
+   ЭТАП 6: вход в режим «Живой стенд НТПИС» — третья вкладка этого окна (разметка в index.html, крупный экран и разбор фаз эксперимента — scripts/app/stand-live.js) и подключение стенда ОДНОЙ
+   кнопкой connectOne(): уже разрешённый браузером порт открывается сразу, без окна выбора; если разрешённых портов нет — системное окно выбора порта (его требует сам браузер, обойти нельзя),
+   затем автоопределение датчиков I²C. open('stand') открывает окно сразу на этой вкладке (так же работает [data-open="stand"]).
+   API: window.HardwareUI = { open, refresh, devices, renderPnp, connectOne, disconnect, errText, busy } */
 (function (g) {
 'use strict';
 const D = document, $ = id => D.getElementById(id), T = (k, p) => g.I18N.t(k, p);
@@ -17,8 +20,9 @@ const DEMO = () => !!(g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true);
 const SS = { get: k => { try { return g.sessionStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { g.sessionStorage.setItem(k, v); } catch (e) { /* хранилище закрыто */ } }, del: k => { try { g.sessionStorage.removeItem(k); } catch (e) { /* ok */ } } };
 const EXPECT = [{ n: 0x5A, name: 'MLX90614', k: 'hw.i2c.ir' }, { n: 0x40, name: 'INA219', k: 'hw.i2c.cur' }, { n: 0x68, name: 'MPU6050', k: 'hw.i2c.vib' }];
 const ERR_KEYS = ['UNSUPPORTED', 'INSECURE', 'DENIED', 'BUSY', 'OPEN_FAIL', 'LOST', 'WS_URL', 'WS_FAIL', 'TIMEOUT', 'NO_LINK'];
+const ESP_VID = [0x10C4, 0x1A86, 0x303A, 0x0403];                                                        // CP210x, CH340/CH9102, Espressif USB, FTDI — типичные USB-мосты плат ESP32
 const SVGNS = 'http://www.w3.org/2000/svg';
-let pnpAt = 0, devices = [], i2c = null, i2cBusy = false, scanBusy = false, logLines = [], logTimer = 0, liveAt = 0, stale = false, lastErr = null, i2cTimer = 0;
+let pnpAt = 0, devices = [], i2c = null, i2cBusy = false, scanBusy = false, oneBusy = false, logLines = [], logTimer = 0, liveAt = 0, stale = false, lastErr = null, i2cTimer = 0;
 
 const el = (tag, cls, text) => { const e = D.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 function icon(id) { const s = D.createElementNS(SVGNS, 'svg'), u = D.createElementNS(SVGNS, 'use'); s.setAttribute('class', 'ico'); u.setAttribute('href', '#' + id); s.appendChild(u); return s; }
@@ -73,15 +77,24 @@ function renderI2c() {
 function renderLive(sm) {
   const live = $('hwLive'); if (!live) return;
   const f = { T: [sm && sm.T, 1], Ta: [sm && sm.Ta, 1], I: [sm && sm.I, 0], U: [sm && sm.U, 1], acc: [sm && sm.acc, 2], v: [sm && sm.v, 1] };
-  Object.keys(f).forEach(k => { const b = live.querySelector('[data-k="' + k + '"]'); if (b) b.textContent = typeof f[k][0] === 'number' ? f[k][0].toFixed(f[k][1]) : '—'; });
+  Object.keys(f).forEach(k => { const b = live.querySelector('[data-k="' + k + '"]'), v = f[k][0]; if (b) b.textContent = typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e6 ? v.toFixed(f[k][1]) : '—'; });   // NaN, ±Infinity и «космические» числа показываются прочерком
 }
+/* События abai:hw может послать и чужой код страницы, поэтому всё, что идёт на экран, приводится к безопасному виду здесь: список устройств — массив коротких записей,
+   строка журнала канала — обычный текст ограниченной длины (а не объект и не мегабайтная строка), состояние канала — только известные поля. */
+const cleanDev = d => {
+  if (!d || typeof d !== 'object' || typeof d.label !== 'string') return null;
+  const ok = n => Number.isInteger(n) && n >= 0 && n <= 0xFFFF, usb = ok(d.vid) && ok(d.pid);
+  return { id: String(d.id == null ? '' : d.id).slice(0, 80), label: d.label.slice(0, 60), granted: d.granted === true, vid: usb ? d.vid : undefined, pid: usb ? d.pid : undefined };
+};
+const cleanDevs = v => (Array.isArray(v) ? v.slice(0, 16).map(cleanDev).filter(Boolean) : []);
+const cleanLine = v => (typeof v === 'string' ? v : typeof v === 'number' && isFinite(v) ? String(v) : '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 160);
 function renderLog() { logTimer = 0; const p = $('hwLog'); if (!p || !visible()) return; p.textContent = logLines.slice(-40).map(l => (l.dir === 'tx' ? '→ ' : '← ') + l.line).join('\n'); p.scrollTop = p.scrollHeight; }
 function queueLog() { if (!logTimer) logTimer = setTimeout(renderLog, 200); }
 
 /* ---------- источник данных: чип в статус-баре и раздел настроек ---------- */
 function renderSource() {
   const src = PN() ? PN().source() : 'none', inf = HL().info(), chip = $('coreStatus'), lbl = $('coreLbl');
-  if (chip) { chip.dataset.s = src === 'hw' ? 'ok' : src === 'sim' ? 'sim' : 'off'; if (lbl) lbl.textContent = T(src === 'hw' ? 'core.online' : src === 'sim' ? 'core.sim' : 'core.off'); }
+  if (chip) { chip.dataset.s = src === 'hw' ? 'ok' : src === 'sim' ? 'sim' : 'off'; if (lbl) { lbl.textContent = T(src === 'hw' ? 'core.online' : src === 'sim' ? 'core.sim' : 'core.off'); chip.title = lbl.textContent; chip.setAttribute('aria-label', lbl.textContent); } }   // на узком экране подпись схлопывается в точку: имя остаётся в title и aria-label
   const pill = $('hwSrcPill'), note = $('hwSrcNote');
   if (pill) { pill.className = 'pill ' + (src === 'hw' ? 'pill-ok' : src === 'sim' ? 'pill-acc' : 'pill-warn'); pill.textContent = T('hw.src.' + src); }
   if (note) note.textContent = T('hw.src.' + src + '.d', { src: inf.kind === 'ws' ? inf.url : inf.label });
@@ -147,16 +160,41 @@ async function doScan() {
   devices = HL().devices(); renderDevices(); renderStatus();
 }
 async function connectDev(id) {
-  const d = devices.find(x => x.id === id); if (!d) return;
+  const d = devices.find(x => x.id === id); if (!d) return false;
   lastErr = null; i2c = null; renderI2c();
   const ok = await HL().connect({ kind: 'serial', id, label: d.label, baud: +$('hwBaud').value });
   if (ok) { clearTimeout(i2cTimer); i2cTimer = setTimeout(runI2c, 1800); }                                   // ESP32 перезагружается при открытии порта — даём время
-  renderDevices(); renderStatus();
+  renderDevices(); renderStatus(); return !!ok;
 }
-function open() { refresh(); if (g.AppShell) g.AppShell.openWnd('mHardware'); HL().scan({ interactive: false }).then(() => { devices = HL().devices(); renderDevices(); }); }
-function remember(inf) {
-  if (inf.kind === 'ws') SS.set('abai.s.hwlast', JSON.stringify({ kind: 'ws', url: inf.url }));
-  else if (inf.kind === 'serial') SS.set('abai.s.hwlast', JSON.stringify({ kind: 'serial', label: inf.label, baud: inf.baud }));
+/* какой из уже разрешённых портов открыть без вопросов: тот, что был в этом сеансе, иначе USB-мост ESP32, иначе первый */
+function pickPort(list) {
+  let last = null; try { last = JSON.parse(SS.get('abai.s.hwlast') || 'null'); } catch (e) { last = null; }
+  return list.find(d => last && last.label === d.label) || list.find(d => ESP_VID.indexOf(d.vid) >= 0) || list[0] || null;
+}
+/* стенд одной кнопкой: возвращает {ok} или {ok:false, reason}: UNSUPPORTED · BUSY · CANCEL (окно выбора закрыли) · код ошибки транспорта */
+async function connectOne() {
+  const hl = HL(); if (oneBusy) return { ok: false, reason: 'BUSY' };
+  if (!hl.supported().serial) return { ok: false, reason: 'UNSUPPORTED' };
+  if (hl.state() === 'online') return { ok: true };
+  oneBusy = true; lastErr = null; renderStatus();
+  try {
+    let d = pickPort(await hl.scan({ interactive: false }));
+    if (!d) d = pickPort(await hl.scan({ interactive: true }));                                              // окно выбора порта показывает сам браузер, только пока ни один порт не разрешён
+    devices = hl.devices(); renderDevices();
+    if (!d) return { ok: false, reason: 'CANCEL' };
+    if (await connectDev(d.id)) return { ok: true };
+    const inf = hl.info(); return { ok: false, reason: inf.error ? inf.error.code : 'OPEN_FAIL' };
+  } finally { oneBusy = false; renderStatus(); }
+}
+function disconnect() { SS.del('abai.s.hwlast'); i2c = null; return HL().disconnect(false).then(refresh); }
+function open(tab) {
+  refresh(); if (g.AppShell) { g.AppShell.openWnd('mHardware'); if (tab) g.AppShell.setTab('mHardware', tab); }
+  HL().scan({ interactive: false }).then(() => { devices = HL().devices(); renderDevices(); });
+}
+function remember(inf) {                                                                                    // запоминаем только то, что похоже на настоящий канал: строка адреса / названия умеренной длины
+  const txt = (v, n) => typeof v === 'string' && v.length > 0 && v.length <= n;
+  if (inf.kind === 'ws' && txt(inf.url, 200)) SS.set('abai.s.hwlast', JSON.stringify({ kind: 'ws', url: inf.url }));
+  else if (inf.kind === 'serial' && txt(inf.label, 60)) SS.set('abai.s.hwlast', JSON.stringify({ kind: 'serial', label: inf.label, baud: Number.isInteger(inf.baud) && inf.baud > 0 && inf.baud <= 4000000 ? inf.baud : 115200 }));
 }
 async function autoReconnect() {                                                                              // после F5: возвращаем прежний канал без жеста пользователя
   let last = null; try { last = JSON.parse(SS.get('abai.s.hwlast') || 'null'); } catch (e) { last = null; }
@@ -172,16 +210,16 @@ async function autoReconnect() {                                                
 g.addEventListener('abai:hw', e => {
   const d = e.detail || {};
   if (d.type === 'state') {
-    if (d.state === 'online') { stale = false; lastErr = null; remember(d.info); }
+    if (d.state === 'online') { stale = false; lastErr = null; if (d.info && typeof d.info === 'object') remember(d.info); }
     if (d.state === 'scanning' || d.state === 'connecting') lastErr = null;
     renderStatus(); renderDevices(); renderSource();
   } else if (d.type === 'error') { lastErr = d.code; renderStatus(); }
   else if (d.type === 'stale') { stale = true; renderStatus(); }
   else if (d.type === 'fresh') { stale = false; renderStatus(); }
   else if (d.type === 'sample') { const now = Date.now(); if (now - liveAt > 220) { liveAt = now; if (visible()) { renderLive(d.sample); renderStatus(); } } }
-  else if (d.type === 'log') { logLines.push({ dir: d.dir, line: d.line }); if (logLines.length > 80) logLines.shift(); if (visible()) queueLog(); }
+  else if (d.type === 'log') { logLines.push({ dir: d.dir === 'tx' ? 'tx' : 'rx', line: cleanLine(d.line) }); if (logLines.length > 80) logLines.shift(); if (visible()) queueLog(); }
   else if (d.type === 'i2c') { /* ответ приходит и в промис i2cScan; отдельный рендер не нужен */ }
-  else if (d.type === 'devices') { devices = d.devices || []; renderDevices(); }
+  else if (d.type === 'devices') { devices = cleanDevs(d.devices); renderDevices(); }
 });
 g.addEventListener('abai:source', () => { renderSource(); renderPnp(); });
 g.addEventListener('abai:sensors', renderPnp);
@@ -206,7 +244,7 @@ g.addEventListener('abai:auth', e => {
   }
 });
 D.addEventListener('click', e => {
-  const o = e.target.closest('[data-open="hardware"]'); if (o) { e.preventDefault(); open(); return; }
+  const o = e.target.closest('[data-open="hardware"],[data-open="stand"]'); if (o) { e.preventDefault(); open(o.dataset.open === 'stand' ? 'stand' : undefined); return; }
   const b = e.target.closest('[data-dev]'); if (b && b.closest('#hwDevices')) { connectDev(b.dataset.dev); return; }
   const fg = e.target.closest('[data-forget]');
   if (fg && fg.closest('#pnpList')) { const r = SA().forget(fg.dataset.forget); if (!r.ok && r.reason === 'PERM' && g.AppShell && g.AppShell.toast) g.AppShell.toast('warn', T('perm.denied', { perm: 'CAN_EDIT_PINN' }), ''); renderPnp(); }
@@ -215,10 +253,10 @@ function bind() {
   if (!$('mHardware')) return;
   $('hwScan').addEventListener('click', doScan);
   if ($('pnpGo')) $('pnpGo').addEventListener('click', pnpGo);
-  $('hwOff').addEventListener('click', () => { SS.del('abai.s.hwlast'); i2c = null; HL().disconnect(false).then(refresh); });
+  $('hwOff').addEventListener('click', disconnect);
   $('hwWsForm').addEventListener('submit', ev => { ev.preventDefault(); lastErr = null; i2c = null; HL().connect({ kind: 'ws', url: $('hwWsUrl').value }); });
   refresh();
 }
 if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', bind); else bind();
-g.HardwareUI = Object.freeze({ open, refresh, devices: () => devices.slice(), renderPnp });
+g.HardwareUI = Object.freeze({ open, refresh, devices: () => devices.slice(), renderPnp, connectOne, disconnect, errText, busy: () => oneBusy || scanBusy });
 })(window);

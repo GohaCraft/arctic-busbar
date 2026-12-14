@@ -1,0 +1,115 @@
+/* ARCTIC BUSBAR AI v2.5.0-prod: styles/app/profile.css  (ЭТАП 6)
+   Окно «Профиль»: слева карточка сотрудника и разделы, справа содержимое; разделы «Устройства» и «Станция»; строка «где лежат настройки» в окне «Настройки».
+   Карточки и поля берутся из tokens-shadcn.css / modals-profile-set.css, здесь только раскладка и новые элементы. На телефоне: шапка-строка, разделы лентой-чипсами. */
+
+/* ---------- окно: боковая колонка + содержимое ---------- */
+.wnd.pf-wnd{width:min(980px,100%);height:min(680px,100%)}
+.pf-shell{display:grid;grid-template-columns:240px minmax(0,1fr);flex:1;min-height:0}
+.pf-side{display:flex;flex-direction:column;gap:18px;min-height:0;padding:22px 14px 14px;border-right:1px solid var(--border);background:color-mix(in srgb,var(--background) 45%,transparent);overflow:auto}
+.pf-hero{display:grid;justify-items:center;gap:12px;text-align:center}
+.pf-hero .pf-ava{width:76px;height:76px;font-size:26px}
+.pf-hero .pf-who{justify-items:center}
+.pf-hero .in-row{justify-content:center}
+.pf-nav.wnd-tabs{flex-direction:column;gap:2px;padding:0;border:0;overflow:visible}
+.pf-nav .wnd-tab{width:100%;height:auto;min-height:38px;padding:7px 10px;justify-content:flex-start;border-radius:var(--radius);white-space:normal;text-align:left;line-height:1.25}
+.pf-nav .wnd-tab::after{display:none}
+.pf-nav .wnd-tab:hover{background:var(--accent-bg)}
+.pf-nav .wnd-tab.on{background:var(--accent-bg-2)}
+.pf-nav .wnd-tab .ico{flex:none;color:var(--subtle);transition:color var(--dur)}
+.pf-nav .wnd-tab.on .ico{color:var(--acc)}
+.pf-nav .wnd-tab .pill{margin-left:auto}
+#app .pf-nav .wnd-tab:focus-visible{outline-offset:-2px}
+.pf-logout{margin-top:auto;width:100%}
+.pf-main{padding:20px 22px 24px}
+.pf-col{display:grid;gap:16px;align-content:start;min-width:0}
+.pf-card h3{font-size:13px;font-weight:600}
+
+/* ---------- «Устройства и сессии» ---------- */
+.dv-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px 16px;margin-bottom:14px}
+.dv-ttl{display:grid;gap:4px;min-width:0;flex:1 1 260px}
+.dv-ttl h3{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.dv-ttl p{font-size:12px;line-height:1.5;color:var(--muted-foreground)}
+.dv-state{margin:0 0 12px;padding:10px 12px;border-radius:var(--radius);background:var(--accent-bg);font-size:12px;line-height:1.5;color:var(--muted-foreground)}
+#dvLocal{margin-bottom:12px;background:var(--accent-bg);border-color:var(--border)}
+#dvLocal .ico{color:var(--subtle)}
+.dv-list{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.dv-card{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 16px}
+.dv-card[data-here="1"]{border-color:var(--acc-line)}
+.dv-ico{position:relative;display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:var(--accent-bg-2);color:var(--muted-foreground)}
+.dv-ico .ico{width:20px;height:20px}
+.dv-ico .presence{right:-3px;bottom:-3px;background:var(--subtle)}
+.dv-ico .presence[data-on="1"]{background:var(--ok)}
+.dv-card[data-here="1"] .dv-ico{color:var(--acc)}
+.dv-body{display:grid;gap:6px;min-width:0}
+.dv-top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}
+.dv-name{font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.dv-edit{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%}
+.dv-edit .inp{flex:1 1 180px;min-width:0}
+.dv-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;line-height:1.4;color:var(--muted-foreground)}
+.dv-ss{display:grid;margin:4px 0 0;padding:0;list-style:none;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.dv-sess{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;font-size:12px}
+.dv-sess+.dv-sess{border-top:1px solid var(--border)}
+.dv-sess>div{display:grid;gap:2px;min-width:0}
+.dv-sess b{font-weight:500;color:var(--foreground)}
+.dv-sess span{color:var(--muted-foreground);overflow-wrap:anywhere}
+.dv-act{display:flex;align-items:flex-start}
+.dv-act:empty{display:none}
+.dv-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;font-size:12px;color:var(--muted-foreground)}
+.dv-foot[hidden]{display:none}
+
+/* ---------- «Станция»: полярная ночь по датам ---------- */
+.stn-card{max-width:560px}
+.stn-now{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--radius-lg);background:var(--accent-bg);border:1px solid var(--border)}
+.stn-now>.ico{flex:none;width:22px;height:22px;color:var(--subtle)}
+.stn-now[data-on="1"]{background:var(--acc-soft);border-color:var(--acc-line)}
+.stn-now[data-on="1"]>.ico{color:var(--acc)}
+.stn-now div{display:grid;gap:2px;min-width:0}
+.stn-now b{font-size:13.5px;font-weight:600}
+.stn-now span{font-size:12px;color:var(--muted-foreground)}
+.stn-form{display:grid;gap:14px}
+.stn-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.stn-act{display:flex;flex-wrap:wrap;gap:8px}
+.stn-act[hidden]{display:none}
+.stn-note{display:flex;gap:10px;align-items:flex-start;font-size:12px;line-height:1.5;color:var(--muted-foreground)}
+.stn-note .ico{flex:none;margin-top:2px;color:var(--subtle)}
+.stn-form .cb-err[hidden]{display:none}
+
+/* ---------- «Настройки»: где лежат настройки ---------- */
+.st-where{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px 16px}
+.st-where>.ico{flex:none;width:20px;height:20px;color:var(--acc)}
+.st-where div{display:grid;gap:2px;min-width:0;flex:1}
+.st-where b{font-size:13px;font-weight:600}
+.st-where div span{font-size:12px;line-height:1.45;color:var(--muted-foreground)}
+.st-where[data-mode="offline"]>.ico{color:var(--warn)}
+.st-where[data-mode="local"]>.ico{color:var(--subtle)}
+
+/* ---------- телефон ---------- */
+@media (max-width:820px){
+  .wnd.pf-wnd{width:100%;height:100dvh;max-height:100dvh}
+  .pf-shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .pf-side{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"hero out" "nav nav";align-items:center;gap:10px 12px;padding:12px 14px 10px;border-right:0;border-bottom:1px solid var(--border);overflow:visible}
+  .pf-hero{grid-area:hero;grid-template-columns:44px minmax(0,1fr);justify-items:start;align-items:center;gap:12px;text-align:left}
+  .pf-hero .pf-ava{width:44px;height:44px;font-size:16px}
+  .pf-hero .pf-ava .presence{width:10px;height:10px;right:0;bottom:0}
+  .pf-hero .pf-who{justify-items:start;gap:3px}
+  .pf-hero .pf-name{font-size:15px}
+  .pf-hero .pf-role{font-size:12px}
+  .pf-hero .in-row{display:none}
+  .pf-logout{grid-area:out;width:40px;height:40px;margin:0;padding:0}
+  .pf-logout span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .pf-nav.wnd-tabs{grid-area:nav;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;scroll-snap-type:x proximity}
+  .pf-nav.wnd-tabs::-webkit-scrollbar{display:none}
+  .pf-nav .wnd-tab{flex:none;width:auto;height:34px;min-height:34px;padding:0 12px;border:1px solid var(--border);border-radius:999px;white-space:nowrap;scroll-snap-align:start}
+  .pf-nav .wnd-tab.on{border-color:var(--acc-line);background:var(--acc-soft)}
+  .pf-nav .wnd-tab .ico{display:none}
+  .pf-main{padding:14px 14px calc(20px + env(safe-area-inset-bottom,0px))}
+  .dv-card{grid-template-columns:36px minmax(0,1fr);gap:10px;padding:12px}
+  .dv-ico{width:36px;height:36px}
+  .dv-act{grid-column:1/-1}
+  .dv-act .btn{width:100%}
+  .dv-foot .btn{width:100%}
+  .stn-dates{grid-template-columns:minmax(0,1fr)}
+  .stn-act .btn{flex:1 1 100%}
+  .st-where{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start}   /* значок | текст, а плашка режима — отдельной строкой под текстом (раньше сжимала текст и налезала на заголовок) */
+  .st-where>.pill{grid-column:2;justify-self:start}
+}

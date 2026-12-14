@@ -2,46 +2,29 @@
 <html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
+<meta name="abai-build" content="0cad137b46">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#050E1A">
-<title>ARCTIC BUSBAR AI v2.4.0-prod</title>
+<title>ARCTIC BUSBAR AI</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B2B4A'/%3E%3Cpath d='M18 4L8 18h7l-2 10 11-15h-7z' fill='%2338BDF8'/%3E%3C/svg%3E">
-<script>
-/* До первой отрисовки: тема / фон / «Полярная ночь» и признак «сессия во вкладке есть» (F5) — экран входа не мигает.
-   ЭТАП 4: у каждой учётной записи свои настройки (localStorage abai.settings.<id>), у экрана входа — гостевые (abai.settings.guest).
-   Чьи настройки брать, показывает токен в sessionStorage: читается только поле sub БЕЗ проверки подписи (это лишь выбор профиля темы; настоящую проверку
-   токена делает Store.session.restore). Нет токена → профиль гостя; прежний общий ключ abai.settings — только для первой загрузки после обновления.
-   Здесь нет ни токенов, ни прав: только значения темы и булевы признаки. Источник правды по сессии — Store.session (scripts/core/store.js). */
-(function () {
-  var d = document.documentElement, uid = 'guest';
-  try {
-    var t = window.sessionStorage.getItem('abai.s.tok');
-    if (t) {
-      d.classList.add('restoring');
-      var sub = String(JSON.parse(window.atob(String(t).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub);
-      if (/^[0-9A-Za-z_-]{1,24}$/.test(sub) && sub !== 'guest') uid = sub;
-    }
-  } catch (e) { /* sessionStorage недоступен или токен не разобран — профиль гостя */ }
-  try {
-    var ls = window.localStorage, raw = ls.getItem('abai.settings.' + uid) || ls.getItem('abai.settings.guest') || ls.getItem('abai.settings');
-    var s = JSON.parse(raw || '{}') || {};
-    if (/^(dark|amber|light)$/.test(s.theme)) d.setAttribute('data-theme', s.theme);
-    if (/^(waves|aurora|contour|mesh|plain)$/.test(s.bg)) d.setAttribute('data-bg', s.bg);
-    d.setAttribute('data-polar', s.polar ? '1' : '0');
-  } catch (e) { /* настройки недоступны */ }
-})();
-</script>
+<script src="scripts/core/boot-theme.js?v=19a2a85f"></script>
 <!-- Отдел 1: экран входа (#auth) -->
-<link rel="stylesheet" href="styles/auth/auth-glass.css">
-<link rel="stylesheet" href="styles/auth/auth-panels.css">
+<link rel="stylesheet" href="styles/auth/auth-glass.css?v=0bdb8474">
+<link rel="stylesheet" href="styles/auth/auth-panels.css?v=d410df48">
 <!-- Отдел 2: внутренний интерфейс (#app) -->
-<link rel="stylesheet" href="styles/app/tokens-shadcn.css">
-<link rel="stylesheet" href="styles/app/backgrounds.css">
-<link rel="stylesheet" href="styles/app/obsidian-shell.css">
-<link rel="stylesheet" href="styles/app/views-workspace.css">
-<link rel="stylesheet" href="styles/app/modals-profile-set.css">
-<link rel="stylesheet" href="styles/app/hardware-plugins.css">
+<link rel="stylesheet" href="styles/app/tokens-shadcn.css?v=af33174e">
+<link rel="stylesheet" href="styles/app/backgrounds.css?v=cc424a64">
+<link rel="stylesheet" href="styles/app/obsidian-shell.css?v=0f1f3b91">
+<link rel="stylesheet" href="styles/app/views-workspace.css?v=07e41372">
+<link rel="stylesheet" href="styles/app/modals-profile-set.css?v=67f96b99">
+<link rel="stylesheet" href="styles/app/profile.css?v=d0cc23d5">
+<link rel="stylesheet" href="styles/app/select.css?v=15b3e573">
+<link rel="stylesheet" href="styles/app/update.css?v=57a34dee">
+<link rel="stylesheet" href="styles/app/glance.css?v=adcdc27f">
+<link rel="stylesheet" href="styles/app/stand.css?v=4b97c415">
+<link rel="stylesheet" href="styles/app/hardware-plugins.css?v=9034b6b3">
+<link rel="stylesheet" href="styles/app/print.css?v=9f73beb2">
 </head>
 <body class="locked">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -92,6 +75,7 @@
 <symbol id="i-phone" viewBox="0 0 16 16"><rect x="4.5" y="1.5" width="7" height="13" rx="1.6"/><path d="M7 12.5h2"/></symbol>
 <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.5 3.5h4.6l1.5 1.7h6.9v7.8H1.5z"/></symbol>
 <symbol id="i-file" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3"/></symbol>
+<symbol id="i-print" viewBox="0 0 16 16"><path d="M4.5 5.5v-4h7v4M4.5 11.5h-3v-6h13v6h-3M4.5 9.5h7v5h-7z"/></symbol>
 <symbol id="i-radar" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="2.6"/><path d="M8 8l4.2-4.2"/></symbol>
 <symbol id="i-book" viewBox="0 0 16 16"><path d="M1.8 3h4.6A1.6 1.6 0 0 1 8 4.6V14a1.6 1.6 0 0 0-1.6-1.4H1.8zM14.2 3H9.6A1.6 1.6 0 0 0 8 4.6V14a1.6 1.6 0 0 1 1.6-1.4h4.6z"/></symbol>
 <symbol id="i-link" viewBox="0 0 16 16"><path d="M6.6 9.4l2.8-2.8M5 8 3.7 9.3a2.2 2.2 0 0 0 3.1 3.1L8 11.2M11 8l1.3-1.3a2.2 2.2 0 0 0-3.1-3.1L8 4.8"/></symbol>
@@ -107,9 +91,8 @@
 <div class="scrim" aria-hidden="true"></div>
 
 <header class="auth-top">
-<span class="at-state"><i class="dot"></i><span data-i18n="core.online">PINN Core Online</span></span>
+<span class="at-state" id="authNet" data-s="local" role="status"><i class="dot"></i><span id="authNetT" data-i18n="net.local">Локальный режим</span></span>
 <span class="at-sp"></span>
-<button type="button" class="at-btn" id="authPolar" aria-pressed="false" aria-label="Полярная ночь 24/7" title="Полярная ночь 24/7" data-i18n-aria="auth.polar" data-i18n-title="auth.polar"><svg class="ico"><use href="#i-moon"/></svg></button>
 <time id="authClock" class="at-clock" datetime="">UTC+7 00:00:00</time>
 <div class="at-lang" id="authLang" role="group" aria-label="Язык интерфейса" data-i18n-aria="set.lang">
 <button type="button" data-lang="ru" lang="ru" title="Русский" aria-pressed="true">RU</button><button type="button" data-lang="en" lang="en" title="English" aria-pressed="false">EN</button><button type="button" data-lang="zh" lang="zh" title="中文" aria-pressed="false">中文</button><button type="button" data-lang="kk" lang="kk" title="Қазақша" aria-pressed="false">KK</button><button type="button" data-lang="be" lang="be" title="Беларуская" aria-pressed="false">BE</button><button type="button" data-lang="uk" lang="uk" title="Українська" aria-pressed="false">UK</button>
@@ -121,7 +104,7 @@
 <section class="card glass" id="card" aria-labelledby="authTitle">
 <div class="brand-row">
 <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-bolt"/></svg></span>
-<div class="brand-t"><b>ARCTIC BUSBAR AI<span class="ver">v2.4.0-prod</span></b><span data-i18n="auth.sub">Предиктивная диагностика ошиновки ОРУ 110–220 кВ</span></div>
+<div class="brand-t"><b>ARCTIC BUSBAR AI<span class="ver" data-ver></span></b><span data-i18n="auth.sub">Предиктивная диагностика ошиновки ОРУ 110–220 кВ</span></div>
 </div>
 
 <form id="loginForm" class="pane" autocomplete="off" novalidate>
@@ -130,14 +113,13 @@
 <div class="fld"><svg class="ico"><use href="#i-user"/></svg><input id="loginUser" name="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" placeholder="eng.rza · 1073819 · Левицкий А.Р."></div></label>
 <label for="loginPass"><span data-i18n="auth.pass">Пароль</span>
 <div class="fld"><svg class="ico"><use href="#i-lock"/></svg><input id="loginPass" name="password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" placeholder="••••••••"><button type="button" class="eye" id="eyeBtn" aria-pressed="false" aria-label="Показать / скрыть пароль" data-i18n-aria="auth.eye"><svg class="ico"><use href="#i-eye"/></svg></button></div></label>
+<div class="fgt"><button type="button" class="lnk" id="rcvLink" data-i18n="rcv.link">Забыли пароль?</button></div>
 <div class="msg err" id="authMsg" role="alert" hidden></div>
+<div class="act">
 <button class="go" id="loginBtn" type="submit"><span data-i18n="auth.login">Войти в систему</span><kbd>⏎</kbd></button>
-</form>
-
-<footer class="foot">
 <button type="button" class="qrbtn" id="qrBtn" aria-expanded="false" aria-controls="drawer" aria-label="Вход по QR-коду" title="Вход по QR-коду" data-i18n-aria="auth.qr.t" data-i18n-title="auth.qr.t"><svg class="ico"><use href="#i-qr"/></svg></button>
-<button type="button" class="lnk" id="rcvLink" data-i18n="rcv.link">Забыли пароль?</button>
-</footer>
+</div>
+</form>
 
 <div class="grant" id="grant" role="status" aria-live="polite" hidden>
 <i class="chk"><svg class="ico"><use href="#i-check"/></svg></i><b data-i18n="auth.granted">Доступ разрешён</b><span id="grantMsg"></span><i class="bar"></i>
@@ -224,7 +206,7 @@
 <!-- Статус-бар: сверхтонкое стекло 40 px — раздел слева, метрики по центру, часы справа -->
 <header id="top">
 <div class="m-status mob-only" id="mStatus"><span class="pt"><i></i><b id="mU">110.2</b><span data-i18n="u.kv">кВ</span></span><span class="pt" id="mTp"><i></i><b id="mT">42.4</b>°C</span><span class="src" id="mSrc" data-s="ok">ВВОД 1</span></div>
-<div class="tb-left"><h1 class="sec-title" id="secTitle" data-i18n="nav.grid">Матрица датчиков</h1></div>
+<div class="tb-left"><div class="mode-sw" id="modeSw" role="tablist" aria-label="Режим просмотра" data-i18n-aria="mode.aria"><button type="button" role="tab" data-mode="glance" aria-selected="true" aria-label="1 взгляд" title="1 взгляд" data-i18n-aria="mode.glance" data-i18n-title="mode.glance"><svg class="ico"><use href="#i-eye"/></svg><span data-i18n="mode.glance">1 взгляд</span></button><button type="button" role="tab" data-mode="engineer" aria-selected="false" aria-label="Инженерный режим" title="Инженерный режим" data-i18n-aria="mode.eng" data-i18n-title="mode.eng"><svg class="ico"><use href="#i-sliders"/></svg><span data-i18n="mode.eng">Инженерный режим</span></button></div><h1 class="sec-title" id="secTitle" data-i18n="nav.grid">Матрица датчиков</h1></div>
 <div class="tb-metrics" id="metrics" role="group" aria-label="Телеметрия" data-i18n-aria="t.aria">
 <span class="mt"><small data-i18n="t.bus">Шина</small><b id="tU">110.2</b><u data-i18n="u.kv">кВ</u></span>
 <span class="mt"><small data-i18n="t.cur">Ток</small><b id="tI">780</b><u data-i18n="u.a">А</u></span>
@@ -234,9 +216,10 @@
 </div>
 <div class="tb-right">
 <button type="button" class="core-chip" id="coreStatus" data-s="ok" data-open="hardware" aria-haspopup="dialog"><i></i><span id="coreLbl" data-i18n="core.online">PINN Core Online</span></button>
-<button type="button" class="btn btn-sm" id="btnDemo" aria-haspopup="menu" aria-expanded="false" aria-controls="demoMenu"><svg class="ico"><use href="#i-flask"/></svg><span data-i18n="demo.btn">Испытания стенда</span><span class="tag-demo">Demo</span><svg class="ico s"><use href="#i-chev"/></svg></button>
+<button type="button" class="btn btn-sm" id="btnDemo" aria-haspopup="menu" aria-expanded="false" aria-controls="demoMenu" aria-label="Испытания стенда" data-i18n-aria="demo.btn"><svg class="ico"><use href="#i-flask"/></svg><span data-i18n="demo.btn">Испытания стенда</span><span class="tag-demo">Demo</span><svg class="ico s"><use href="#i-chev"/></svg></button>
 <div class="tb-clock"><b id="tClock">00:00:00</b><span id="tzLabel">UTC+7</span></div>
 </div>
+<button type="button" class="btn btn-sm mob-only" id="btnModeM" data-mode="glance" aria-label="1 взгляд" title="1 взгляд"><svg class="ico"><use href="#i-eye"/></svg><span data-i18n="mode.glance">1 взгляд</span></button>
 <button type="button" class="btn btn-sm mob-only" id="btnDemoM" aria-haspopup="menu" aria-controls="demoMenu"><svg class="ico"><use href="#i-flask"/></svg><span class="tag-demo">Demo</span></button>
 <button type="button" class="rb-btn rb-ava m-ava mob-only" id="btnProfileM" data-open="profile" aria-haspopup="dialog" aria-label="Профиль" data-i18n-aria="nav.profile"><span id="mAva">—</span><i class="presence"></i><em class="badge-n" id="cPwdM" hidden>0</em></button>
 </header>
@@ -247,6 +230,7 @@
 <button type="button" class="dm-item" role="menuitem" id="demoHeat" data-k="heat"><svg class="ico"><use href="#i-thermo"/></svg><b data-i18n="demo.heat">Нагрев болтового стыка</b><span data-i18n="demo.heat.d">Плавный рост до 85 °C, RUL 15 мин, авария и АВР на Ввод 2</span></button>
 <button type="button" class="dm-item" role="menuitem" id="demoSpoof" data-k="spoof"><svg class="ico"><use href="#i-wave"/></svg><b data-i18n="demo.spoof">Сбой датчика / помеха пурги</b><span data-i18n="demo.spoof.d">Скачок ИК при неизменном токе: фильтр Kirchhoff Guard гасит ложное срабатывание</span></button>
 <button type="button" class="dm-item" role="menuitem" id="demoBlackout" data-k="blackout"><svg class="ico"><use href="#i-power"/></svg><b data-i18n="demo.blackout">Блэкаут подстанции 0 В</b><span data-i18n="demo.blackout.d">Переход на LTO (−55 °C) и автозапуск ДГУ</span></button>
+<button type="button" class="dm-item" role="menuitem" id="demoFreeze" data-k="freeze"><svg class="ico"><use href="#i-thermo"/></svg><b data-i18n="demo.freeze">Шоковая заморозка датчика</b><span data-i18n="demo.freeze.d">Спрей до −58 °C: показание ИК падает, резерв EKF держит физическую оценку</span></button>
 <div class="dm-sep"></div>
 <button type="button" class="dm-item dm-reset" role="menuitem" id="demoReset" data-k="reset"><svg class="ico"><use href="#i-reset"/></svg><b data-i18n="demo.reset">Сброс в штатный режим</b><span data-i18n="demo.reset.d">Ввод 1, АВР разомкнут, параметры в норме</span></button>
 </div>
@@ -256,6 +240,49 @@
 
 <!-- Рабочая область: 100 % ширины -->
 <main id="main">
+
+<!-- ===== «1 взгляд для жюри» (ЭТАП 6): схема стыка, три показателя, один график; всё тяжёлое — в «Инженерном режиме» ===== -->
+<section class="view" id="view-glance" data-state="ok" aria-label="1 взгляд" data-i18n-aria="mode.glance">
+<div class="gl" id="gl">
+<section class="gl-card gl-hero" id="glHero">
+<div class="gl-hhead"><h2 data-i18n="gl.title">Болтовой стык шины ОРУ 110 кВ</h2><div class="gl-status" id="glStatus" data-k="ok" role="status"><i></i><b id="glStatusT">—</b></div></div>
+<svg id="glSvg" class="gl-svg" viewBox="0 0 720 272" role="img" aria-label="Схема болтового стыка двух шин: цвет стыка показывает температуру" data-i18n-aria="gl.d.aria">
+<defs><radialGradient id="glHeatG"><stop offset="0" stop-color="currentColor" stop-opacity=".95"/><stop offset=".55" stop-color="currentColor" stop-opacity=".38"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+<linearGradient id="glMetal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--gl-m1)"/><stop offset=".5" style="stop-color:var(--gl-m2)"/><stop offset="1" style="stop-color:var(--gl-m3)"/></linearGradient></defs>
+<rect class="gl-bus" x="22" y="100" width="402" height="92" rx="7"/>
+<rect class="gl-bus gl-bus-b" x="296" y="100" width="402" height="92" rx="7"/>
+<ellipse id="glGlow" cx="360" cy="146" rx="200" ry="120" fill="url(#glHeatG)"/>
+<rect class="gl-joint" x="296" y="100" width="128" height="92" rx="4"/>
+<path id="glBeam" class="gl-beam" d="M349 40 L286 100 H434 L371 40 Z"/>
+<g class="gl-dev"><rect x="334" y="10" width="52" height="30" rx="8"/><circle cx="360" cy="25" r="7"/></g>
+<g class="gl-bolt" data-k="ok" transform="translate(328 122)"><circle r="16"/><polygon points="0,-10 8.7,-5 8.7,5 0,10 -8.7,5 -8.7,-5"/><circle class="c" r="3.2"/></g>
+<g class="gl-bolt" data-k="ok" transform="translate(392 122)"><circle r="16"/><polygon points="0,-10 8.7,-5 8.7,5 0,10 -8.7,5 -8.7,-5"/><circle class="c" r="3.2"/></g>
+<g class="gl-bolt" data-k="ok" transform="translate(328 170)"><circle r="16"/><polygon points="0,-10 8.7,-5 8.7,5 0,10 -8.7,5 -8.7,-5"/><circle class="c" r="3.2"/></g>
+<g class="gl-bolt" data-k="ok" transform="translate(392 170)"><circle r="16"/><polygon points="0,-10 8.7,-5 8.7,5 0,10 -8.7,5 -8.7,-5"/><circle class="c" r="3.2"/></g>
+<text id="glI" class="gl-cur" x="40" y="88">—</text>
+<text class="gl-sn" x="400" y="32" data-i18n="gl.d.ir">ИК-датчик MLX90614</text>
+<path class="gl-brk" d="M296 204 V214 H424 V204"/>
+<text class="gl-lbl" x="120" y="244" text-anchor="middle" data-i18n="gl.d.busA">Шина A</text>
+<text class="gl-lbl" x="360" y="244" text-anchor="middle" data-i18n="gl.d.joint">Болтовой стык</text>
+<text class="gl-lbl" x="600" y="244" text-anchor="middle" data-i18n="gl.d.busB">Шина B</text>
+</svg>
+<div class="gl-chips"><span class="gl-chip"><span data-i18n="gl.chip.oru" data-hint="oru">ОРУ 110 кВ</span></span><span class="gl-chip"><span data-i18n="gl.chip.rx" data-hint="rx">МЭК 61850: только приём (RX-only)</span></span><span class="gl-chip"><span id="glBi" data-hint="bi">—</span></span><span class="gl-chip"><span id="glRk" data-hint="rper">—</span></span></div>
+</section>
+<div class="gl-kpis" id="glKpis">
+<article class="gl-card gl-kpi" id="glKT" data-k="ok"><div class="gl-kh"><h3 data-i18n="gl.k.t" data-hint="gl.t">Температура</h3></div><div class="gl-big"><b id="glT">—</b><u>°C</u></div><p class="gl-sub" id="glTSub"></p></article>
+<article class="gl-card gl-kpi" id="glKB" data-k="ok"><div class="gl-kh"><h3 data-i18n="gl.k.bolt" data-hint="gl.b">Состояние болта</h3></div><div class="gl-big"><b id="glB" class="gl-w">—</b></div><p class="gl-sub" id="glBSub"></p></article>
+<article class="gl-card gl-kpi" id="glKF" data-k="ok"><div class="gl-kh"><h3 data-i18n="gl.k.fc" data-hint="gl.f">Прогноз</h3></div><div class="gl-big"><b id="glF">—</b></div><p class="gl-sub" id="glFSub" data-i18n="gl.f.sub">до опасного износа стыка (RUL)</p></article>
+</div>
+<section class="gl-card gl-chartc" id="glChartCard">
+<div class="gl-kh"><h3 data-i18n="gl.c.title" data-hint="gl.c">Обычный ИИ (врёт на ветру) vs наш Edge-PINN</h3></div>
+<div class="gl-plot"><svg id="glPlot" viewBox="0 0 720 190" preserveAspectRatio="none" role="img" aria-label="График температуры за последние две минуты" data-i18n-aria="gl.c.aria"><g id="glFalse"></g><line id="glThrL" class="gl-thr" x1="0" x2="720" y1="0" y2="0"/><polyline id="glRaw" class="gl-raw" points=""/><polyline id="glPinn" class="gl-pinn" points=""/></svg><span class="gl-y gl-ymax" id="glYmax"></span><span class="gl-y gl-ymin" id="glYmin"></span></div>
+<ul class="gl-leg"><li><i class="raw"></i><span data-i18n="gl.c.raw">Обычный ИИ: верит датчику как есть</span></li><li><i class="pinn"></i><span data-i18n="gl.c.pinn">Edge-PINN: проверяет физикой</span></li><li><i class="thr"></i><span id="glThrT"></span></li></ul>
+<p class="gl-cap" id="glCap" aria-live="polite"></p>
+<button type="button" class="btn btn-sm" id="glTry"><svg class="ico"><use href="#i-wave"/></svg><span data-i18n="gl.c.try">Показать помеху пурги</span></button>
+</section>
+<div class="gl-foot"><button type="button" class="btn btn-pri" id="glGoEng" data-mode="engineer"><svg class="ico"><use href="#i-sliders"/></svg><span data-i18n="gl.go.eng">Открыть «Инженерный режим»</span></button><button type="button" class="btn" id="glGoStand" data-open="stand"><svg class="ico"><use href="#i-pulse"/></svg><span data-i18n="gl.go.stand">Живой стенд НТПИС</span></button><button type="button" class="btn btn-ghost" id="glTour"><svg class="ico"><use href="#i-info"/></svg><span data-i18n="gl.tour">Как читать этот экран</span></button></div>
+</div>
+</section>
 
 <section class="view on" id="view-grid" data-state="ok">
 <div class="vwrap">
@@ -285,12 +312,11 @@
 <div class="gp-grp"><h5 data-i18n="g.forces">Силы</h5>
 <div class="gp-row"><span><span data-i18n="g.rep">Отталкивание узлов</span><output id="gRepV">60</output></span><input id="gRep" type="range" min="0" max="100" value="60" aria-label="Отталкивание узлов" data-i18n-aria="g.rep"></div>
 <div class="gp-row"><span><span data-i18n="g.len">Длина связей</span><output id="gLenV">150</output></span><input id="gLen" type="range" min="40" max="240" value="150" aria-label="Длина связей" data-i18n-aria="g.len"></div>
-<div class="gp-row"><span><span data-i18n="g.flow">Скорость потока</span><output id="gFlowV">50</output></span><input id="gFlow" type="range" min="0" max="100" value="50" aria-label="Скорость потока" data-i18n-aria="g.flow"></div>
 </div>
 <div class="gp-btns"><button type="button" class="btn btn-sm" id="gFit"><svg class="ico"><use href="#i-fit"/></svg><span data-i18n="g.fit">Вписать в экран</span></button><button type="button" class="btn btn-sm" id="gPin" aria-pressed="false"><svg class="ico"><use href="#i-pin"/></svg><span id="gPinT" data-i18n="g.pin">Закрепить все</span></button><button type="button" class="btn btn-sm" id="gReset"><svg class="ico"><use href="#i-reset"/></svg><span data-i18n="g.reset">Сбросить раскладку</span></button></div>
 </div>
 </div>
-<div class="glegend float"><span><i></i><span data-i18n="g.l.pw">Питание</span></span><span><i class="rs"></i><span data-i18n="g.l.rs">Резерв / LTO / ДГУ</span></span><span><i class="tl"></i><span data-i18n="g.l.tl">Телеметрия</span></span></div>
+<div class="glegend float"><span><i></i><span data-i18n="g.l.pw">Питание</span></span><span><i class="rs"></i><span data-i18n="g.l.rs">Резерв / LTO / ДГУ</span></span><span><i class="tl"></i><span data-i18n="g.l.tl">Телеметрия</span></span><i data-hint="gflow" hidden></i></div>
 <canvas id="miniMap" width="176" height="120" aria-label="Миникарта" data-i18n-aria="g.mini"></canvas>
 <div class="gtip float" id="gTip" aria-hidden="true"></div>
 </div>
@@ -299,19 +325,21 @@
 <section class="view" id="view-audit" data-state="ok">
 <div class="vwrap">
 <div class="au-sec" id="auditSections" role="tablist" aria-label="Подразделы журнала аудита" data-i18n-aria="a.sec.aria">
-<button type="button" class="au-tab on" role="tab" aria-selected="true" aria-controls="auditTable" data-sec="all"><svg class="ico"><use href="#i-audit"/></svg><span class="au-tl" data-i18n="a.sec.all">Все события</span><em class="au-n" data-n="all" aria-live="off">0</em></button>
-<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="users" title="Вход и выход, сброс пароля, права доступа, события безопасности" data-i18n-title="a.sec.users.d"><svg class="ico"><use href="#i-user"/></svg><span class="au-tl" data-i18n="a.sec.users">Пользователи и доступ</span><em class="au-n" data-n="users" aria-live="off">0</em></button>
-<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="sensors" title="Распознавание датчиков, уставки, подключение и потеря связи с оборудованием" data-i18n-title="a.sec.sensors.d"><svg class="ico"><use href="#i-thermo"/></svg><span class="au-tl" data-i18n="a.sec.sensors">Датчики</span><em class="au-n" data-n="sensors" aria-live="off">0</em></button>
-<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="pinn" title="Обучение PINN, краш-тесты, физика ядра: фильтрация метелей, тепловые тревоги" data-i18n-title="a.sec.pinn.d"><svg class="ico"><use href="#i-flask"/></svg><span class="au-tl" data-i18n="a.sec.pinn">PINN и испытания</span><em class="au-n" data-n="pinn" aria-live="off">0</em></button>
-<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="system" title="Коммутация и АВР, плагины, конфигурация, откаты" data-i18n-title="a.sec.system.d"><svg class="ico"><use href="#i-gear"/></svg><span class="au-tl" data-i18n="a.sec.system">Система</span><em class="au-n" data-n="system" aria-live="off">0</em></button>
+<button type="button" class="au-tab on" role="tab" aria-selected="true" aria-controls="auditTable" data-sec="all" title="Все записи журнала за выбранный период, сотрудника и тип" data-i18n-title="a.sec.all.d"><svg class="ico"><use href="#i-audit"/></svg><span class="au-tl" data-i18n="a.sec.all">Все</span><span class="au-c" title="Число на вкладке — это записи журнала за выбранный период, а не количество сотрудников или датчиков" data-i18n-title="a.sec.note"><span class="au-u" data-i18n="a.sec.unit">Записей</span><em class="au-n" data-n="all" aria-live="off">0</em></span></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="users" title="Вход и выход, сброс пароля, права доступа, события безопасности" data-i18n-title="a.sec.users.d"><svg class="ico"><use href="#i-user"/></svg><span class="au-tl" data-i18n="a.sec.users">Пользователи и доступ</span><span class="au-c" title="Число на вкладке — это записи журнала за выбранный период, а не количество сотрудников или датчиков" data-i18n-title="a.sec.note"><span class="au-u" data-i18n="a.sec.unit">Записей</span><em class="au-n" data-n="users" aria-live="off">0</em></span></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="sensors" title="Распознавание датчиков, уставки, подключение и потеря связи с оборудованием" data-i18n-title="a.sec.sensors.d"><svg class="ico"><use href="#i-thermo"/></svg><span class="au-tl" data-i18n="a.sec.sensors">Датчики</span><span class="au-c" title="Число на вкладке — это записи журнала за выбранный период, а не количество сотрудников или датчиков" data-i18n-title="a.sec.note"><span class="au-u" data-i18n="a.sec.unit">Записей</span><em class="au-n" data-n="sensors" aria-live="off">0</em></span></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="pinn" title="Обучение PINN, краш-тесты, физика ядра: фильтрация метелей, тепловые тревоги" data-i18n-title="a.sec.pinn.d"><svg class="ico"><use href="#i-flask"/></svg><span class="au-tl" data-i18n="a.sec.pinn">PINN и испытания</span><span class="au-c" title="Число на вкладке — это записи журнала за выбранный период, а не количество сотрудников или датчиков" data-i18n-title="a.sec.note"><span class="au-u" data-i18n="a.sec.unit">Записей</span><em class="au-n" data-n="pinn" aria-live="off">0</em></span></button>
+<button type="button" class="au-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="auditTable" data-sec="system" title="Коммутация и АВР, плагины, конфигурация, откаты" data-i18n-title="a.sec.system.d"><svg class="ico"><use href="#i-gear"/></svg><span class="au-tl" data-i18n="a.sec.system">Система</span><span class="au-c" title="Число на вкладке — это записи журнала за выбранный период, а не количество сотрудников или датчиков" data-i18n-title="a.sec.note"><span class="au-u" data-i18n="a.sec.unit">Записей</span><em class="au-n" data-n="system" aria-live="off">0</em></span></button>
 </div>
 <div class="au-bar">
 <div class="seg" id="auditPeriod" role="group" aria-label="Период" data-i18n-aria="a.period"><button type="button" class="on" data-p="24h" data-i18n="a.24h">24 часа</button><button type="button" data-p="30d" data-i18n="a.30d">30 дней</button><button type="button" data-p="all" data-i18n="a.all">За всё время</button><button type="button" data-p="custom" data-i18n="a.custom">Свой период</button></div>
 <div class="au-range" id="auditRange"><input class="inp" id="auditFrom" type="datetime-local" aria-label="С" data-i18n-aria="a.from"><span>–</span><input class="inp" id="auditTo" type="datetime-local" aria-label="По" data-i18n-aria="a.to"></div>
 <select class="inp" id="auditUser" aria-label="Сотрудник" data-i18n-aria="a.user"><option value="" data-i18n="a.allUsers">Все сотрудники</option></select>
-<select class="inp" id="auditType" aria-label="Тип события" data-i18n-aria="a.type"><option value="" data-i18n="a.allTypes">Все события</option><option value="AUTH" data-i18n="cat.AUTH">Вход / выход</option><option value="PWD_RESET" data-i18n="cat.PWD_RESET">Сброс пароля</option><option value="RELAY" data-i18n="cat.RELAY">Коммутация / АВР</option><option value="THRESHOLD" data-i18n="cat.THRESHOLD">Уставки</option><option value="RBAC" data-i18n="cat.RBAC">Права доступа</option><option value="PLUGIN" data-i18n="cat.PLUGIN">Плагины</option><option value="PINN" data-i18n="cat.PINN">Физика PINN</option><option value="CONFIG" data-i18n="cat.CONFIG">Конфигурация</option><option value="ROLLBACK" data-i18n="cat.ROLLBACK">Откат</option><option value="SECURITY" data-i18n="cat.SECURITY">Безопасность</option><option value="SENSOR" data-i18n="cat.SENSOR">Датчики и железо</option><option value="PINN_TRAIN" data-i18n="cat.PINN_TRAIN">Обучение PINN</option><option value="CRASH_TEST" data-i18n="cat.CRASH_TEST">Краш-тесты</option></select>
-<span class="sp"></span>
+<select class="inp" id="auditType" aria-label="Тип события" data-i18n-aria="a.type"><option value="" data-i18n="a.allTypes">Любой тип</option><option value="AUTH" data-i18n="cat.AUTH">Вход / выход</option><option value="PWD_RESET" data-i18n="cat.PWD_RESET">Сброс пароля</option><option value="RELAY" data-i18n="cat.RELAY">Коммутация / АВР</option><option value="THRESHOLD" data-i18n="cat.THRESHOLD">Уставки</option><option value="RBAC" data-i18n="cat.RBAC">Права доступа</option><option value="PLUGIN" data-i18n="cat.PLUGIN">Плагины</option><option value="PINN" data-i18n="cat.PINN">Физика PINN</option><option value="CONFIG" data-i18n="cat.CONFIG">Конфигурация</option><option value="ROLLBACK" data-i18n="cat.ROLLBACK">Откат</option><option value="SECURITY" data-i18n="cat.SECURITY">Безопасность</option><option value="SENSOR" data-i18n="cat.SENSOR">Датчики и железо</option><option value="PINN_TRAIN" data-i18n="cat.PINN_TRAIN">Обучение PINN</option><option value="CRASH_TEST" data-i18n="cat.CRASH_TEST">Краш-тесты</option></select>
+<i data-hint="audit" hidden></i><span class="sp"></span>
 <button type="button" class="btn" id="auditCsv"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="a.csv">Экспорт .CSV</span></button>
+<button type="button" class="btn" id="auditXlsx" hidden title="Журнал в Excel: даты — датами, текст — текстом; выгружается то, что выбрано фильтрами" data-i18n-title="a.xlsx.d"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="a.xlsx">Экспорт .XLSX</span></button>
+<button type="button" class="btn" id="auditPdf" hidden title="Печатный лист журнала: в окне печати выберите «Сохранить как PDF»" data-i18n-title="a.pdf.d"><svg class="ico"><use href="#i-print"/></svg><span data-i18n="a.pdf">PDF / печать</span></button>
 </div>
 <div class="states" data-for="audit"></div>
 <div class="au-twrap content"><table class="au-table" id="auditTable">
@@ -335,7 +363,7 @@
 <!-- ЭТАП 5: обучение PINN на архиве (логика — pinn-trainer.js, интерфейс — trainer-ui.js) -->
 <section class="surf pn-card" id="pnTrain" aria-labelledby="pnTrainT">
 <header class="pn-head">
-<div class="pn-ht"><h2 id="pnTrainT" data-i18n="pn.train.h">Обучение PINN на архиве наблюдений</h2><p class="pn-lead" data-i18n="pn.train.lead">Загрузите архив подстанции: PINN шаг за шагом уточнит тепловое сопротивление стыка, ветровое охлаждение и допуск невязки Кирхгофа, а новые коэффициенты сразу заработают во всех открытых вкладках.</p></div>
+<div class="pn-ht"><h2><span id="pnTrainT" data-i18n="pn.train.h">Обучение PINN на архиве наблюдений</span><i data-hint="cal" hidden></i></h2><p class="pn-lead" data-i18n="pn.train.lead">Загрузите архив подстанции: PINN шаг за шагом уточнит тепловое сопротивление стыка, ветровое охлаждение и допуск невязки Кирхгофа, а новые коэффициенты сразу заработают во всех открытых вкладках.</p></div>
 <span class="pill" id="pnCalPill" data-s="def"><i></i><span id="pnCalPillT" data-i18n="pn.cal.pill.def">Заводские</span></span>
 </header>
 <div class="pn-cal" id="pnCal" role="group" aria-label="Действующие коэффициенты ядра PINN" data-i18n-aria="pn.cal.aria">
@@ -348,10 +376,12 @@
 <div class="pn-src" role="group" aria-label="Источник архива" data-i18n-aria="pn.src.aria">
 <button type="button" class="btn btn-pri" id="pnRef"><svg class="ico"><use href="#i-db"/></svg><span data-i18n="pn.ref">Загрузить эталонный 5-летний архив подстанции НТЭК (2021–2026)</span><span class="tag-demo">Demo</span></button>
 <button type="button" class="btn" id="pnFileBtn"><svg class="ico"><use href="#i-upload"/></svg><span data-i18n="pn.file">Загрузить свой архив (.csv / .json)</span></button>
-<button type="button" class="btn btn-ghost btn-sm" id="pnRefCsv"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="pn.refcsv">Скачать эталонный архив (.csv)</span></button>
+<button type="button" class="btn btn-ghost btn-sm" id="pnRefXlsx"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="pn.refxlsx">Скачать эталонный архив (.xlsx)</span></button>
+<button type="button" class="btn btn-ghost btn-sm" id="pnRefCsv"><svg class="ico"><use href="#i-download"/></svg><span data-i18n="pn.refcsv">Скачать эталонный архив (.csv для Excel)</span></button>
 <input type="file" id="pnFile" accept=".csv,.json,.txt,text/csv,application/json" hidden tabindex="-1">
 </div>
 <p class="pn-note" data-i18n="pn.fmt">Формат файла: колонки T, Ta, I и R (мкОм) обязательны; v (ветер, м/с), time и label (0 норма · 1 метель · 2 релаксация болтов · 3 слепая оптика) — по желанию. Разделитель «,» «;» или Tab. Без меток точность не считается.</p>
+<p class="pn-note" data-i18n="pn.dl.note">Скачанный файл раскладывается по столбцам A–G сразу: .xlsx открывается в Excel, LibreOffice и Google Таблицах без настроек, а .csv записан для русского Excel (разделитель «;», десятичная запятая, кодировка UTF-8 с BOM).</p>
 
 <div class="pn-arch" id="pnArch" data-s="empty">
 <p class="pn-empty" id="pnEmptyDemo" data-i18n="pn.a.empty">Архив не загружен. Загрузите эталонный архив подстанции НТЭК или свой файл — тогда станет доступно обучение.</p>
@@ -463,24 +493,35 @@
 <button type="button" class="md-btn" data-view="audit"><svg class="ico"><use href="#i-audit"/></svg><span data-i18n="dock.audit">Аудит</span></button>
 <button type="button" class="md-btn" data-view="plugins"><svg class="ico"><use href="#i-plug"/></svg><span data-i18n="dock.plugins">Плагины</span></button>
 <button type="button" class="md-btn" data-view="pinn"><svg class="ico"><use href="#i-chip"/></svg><span data-i18n="dock.pinn">Обучение</span></button>
+<button type="button" class="md-btn" data-mode="engineer"><svg class="ico"><use href="#i-sliders"/></svg><span data-i18n="mode.eng.s">Инженерный</span></button>
 <button type="button" class="md-btn" data-open="settings"><svg class="ico"><use href="#i-gear"/></svg><span data-i18n="dock.settings">Настройки</span></button>
 </nav>
 
-<!-- ===== Окно: Профиль сотрудника и управление доступом ===== -->
+<!-- ===== Окно: Профиль (ЭТАП 6: слева сотрудник и разделы, справа содержимое) ===== -->
 <div class="wnd-wrap" id="mProfile" hidden>
-<section class="wnd lg full float" role="dialog" aria-modal="true" aria-labelledby="pfTitle">
+<section class="wnd pf-wnd full float" role="dialog" aria-modal="true" aria-labelledby="pfTitle">
 <header class="wnd-head"><div><h2 id="pfTitle" data-i18n="pf.title">Профиль сотрудника и управление доступом</h2></div><button type="button" class="btn btn-ghost btn-sm btn-ic" data-close aria-label="Закрыть" data-i18n-aria="common.close"><svg class="ico"><use href="#i-x"/></svg></button></header>
-<nav class="wnd-tabs" role="tablist">
-<button type="button" class="wnd-tab on" role="tab" data-tab="id" aria-selected="true"><span data-i18n="pf.tab1">Профиль и вход по QR</span></button>
-<button type="button" class="wnd-tab" role="tab" data-tab="rbac" aria-selected="false"><span data-i18n="pf.tab2">Права доступа RBAC</span></button>
-<button type="button" class="wnd-tab" role="tab" data-tab="req" aria-selected="false"><span data-i18n="pf.tab3">Заявки на сброс пароля</span><span class="pill pill-err" id="pfReqCount" hidden>0</span></button>
+<div class="pf-shell">
+<aside class="pf-side">
+<div class="pf-hero">
+<div class="pf-ava" id="empAva">—<i class="presence"></i></div>
+<div class="pf-who"><h3 class="pf-name" id="empName">—</h3><div class="pf-role" id="empRole">—</div><div class="in-row"><span class="pill pill-acc" id="empBadge">—</span><span class="pill pill-ok"><i></i><span data-i18n="pf.online">онлайн</span></span></div></div>
+</div>
+<nav class="pf-nav wnd-tabs" role="tablist" aria-orientation="vertical" aria-label="Разделы профиля" data-i18n-aria="pf.nav">
+<button type="button" class="wnd-tab on" role="tab" data-tab="id" aria-selected="true"><svg class="ico"><use href="#i-user"/></svg><span data-i18n="pf.tab1">Профиль</span></button>
+<button type="button" class="wnd-tab" role="tab" data-tab="dev" aria-selected="false"><svg class="ico"><use href="#i-phone"/></svg><span data-i18n="pf.tab.dev">Устройства</span></button>
+<button type="button" class="wnd-tab" role="tab" data-tab="rbac" aria-selected="false"><svg class="ico"><use href="#i-shield"/></svg><span data-i18n="pf.tab2">Права доступа RBAC</span></button>
+<button type="button" class="wnd-tab" role="tab" data-tab="req" aria-selected="false"><svg class="ico"><use href="#i-key"/></svg><span data-i18n="pf.tab3">Заявки на сброс пароля</span><span class="pill pill-err" id="pfReqCount" hidden>0</span></button>
+<button type="button" class="wnd-tab" role="tab" data-tab="stn" aria-selected="false"><svg class="ico"><use href="#i-moon"/></svg><span data-i18n="pf.tab.stn">Станция</span></button>
 </nav>
-<div class="wnd-body">
+<button type="button" class="btn btn-err pf-logout" id="btnLogout"><svg class="ico"><use href="#i-power"/></svg><span data-i18n="pf.logout">Выйти из аккаунта</span></button>
+</aside>
+<div class="wnd-body pf-main">
 <div class="wnd-pane on" data-pane="id" role="tabpanel">
 <div class="pf-grid">
+<div class="pf-col">
 <section class="surf pf-card">
-<div class="pf-id"><div class="pf-ava" id="empAva">—<i class="presence"></i></div>
-<div class="pf-who"><h3 class="pf-name" id="empName">—</h3><div class="pf-role" id="empRole">—</div><div class="in-row"><span class="pill pill-acc" id="empBadge">—</span><span class="pill pill-ok"><i></i><span data-i18n="pf.online">онлайн</span></span></div></div></div>
+<h3 data-i18n="pf.sess.h">Данные сессии</h3>
 <div class="in-kv">
 <div><span data-i18n="pf.id">Табельный ID</span><b id="empId">—</b></div>
 <div><span data-i18n="pf.login">Логин</span><b id="empLogin">—</b></div>
@@ -489,8 +530,12 @@
 <div><span data-i18n="pf.via">Способ входа</span><b id="empVia">—</b></div>
 </div>
 <div class="pf-cfg-l"><span class="lbl" data-i18n="pf.cfg">Строка профиля</span><div class="pf-cfg"><span class="mono" id="cfgString">—</span><button type="button" class="btn btn-ghost btn-sm btn-ic" id="cfgCopy" aria-label="Копировать" data-i18n-aria="common.copy"><svg class="ico"><use href="#i-copy"/></svg></button></div></div>
-<div class="pf-mine"><span class="lbl" data-i18n="pf.mine">Мои права доступа</span><ul class="pf-perms" id="pfPerms"></ul></div>
 </section>
+<section class="surf pf-card">
+<h3 data-i18n="pf.mine">Мои права доступа</h3>
+<ul class="pf-perms" id="pfPerms"></ul>
+</section>
+</div>
 <section class="surf pf-card" id="pfPhoneCard">
 <h3 data-i18n="pf.ph.title">Подключить телефон</h3>
 <p data-i18n="pf.ph.hint">Нажмите кнопку: появится личный QR-код и 6-значный PIN. Наведите камеру телефона на QR или введите PIN на экране входа — телефон сразу войдёт в этот аккаунт. Код действует 90 секунд и срабатывает один раз.</p>
@@ -505,18 +550,49 @@
 <p class="pf-ph-done" id="pfPhoneDone" hidden><svg class="ico"><use href="#i-check"/></svg><span data-i18n="pf.ph.done">Код использован или отозван. Нажмите кнопку ещё раз, чтобы получить новый.</span></p>
 </section>
 </div>
-<div class="pf-out"><p data-i18n="pf.out.note">Сессия будет завершена, откроется экран входа.</p><button type="button" class="btn btn-err" id="btnLogout"><svg class="ico"><use href="#i-power"/></svg><span data-i18n="pf.logout">Выйти из аккаунта</span></button></div>
+</div>
+
+<div class="wnd-pane" data-pane="dev" role="tabpanel">
+<div class="dv-head">
+<div class="dv-ttl"><h3 data-i18n="dv.title">Устройства и сессии</h3><p data-i18n="dv.hint">Браузеры и телефоны, где открыт ваш аккаунт. Список общий для всех ваших устройств: отключение действует сразу.</p></div>
+<div class="seg" id="dvScope" role="group" hidden><button type="button" data-v="me" class="on" data-i18n="dv.scope.me">Мои</button><button type="button" data-v="all" data-i18n="dv.scope.all">Все сотрудники</button></div>
+</div>
+<p class="notice" id="dvLocal" hidden><svg class="ico"><use href="#i-info"/></svg><span data-i18n="dv.local">Автономный режим, сервера нет: виден только этот браузер. Список всех устройств появится, когда приложение подключено к серверу синхронизации.</span></p>
+<p class="dv-state" id="dvState" role="status" hidden></p>
+<ul class="dv-list" id="dvList"></ul>
+<div class="dv-foot" id="dvFoot" hidden><span id="dvCount">—</span><span class="dv-none" id="dvNone" data-i18n="dv.none">Других устройств нет: вы вошли только здесь.</span><button type="button" class="btn" id="dvKickOthers" hidden><svg class="ico"><use href="#i-power"/></svg><span data-i18n="dv.kick.others">Отключить все, кроме этого</span></button></div>
 </div>
 
 <div class="wnd-pane" data-pane="rbac" role="tabpanel">
 <div id="rbMatrix" class="rbm surf"></div>
-<div class="rb-note" id="rbNote"><svg class="ico"><use href="#i-info"/></svg><span id="rbNoteT"></span></div>
+<div class="rb-note" id="rbNote"><svg class="ico"><use href="#i-info"/></svg><span id="rbNoteT" data-hint="rbac"></span></div>
 </div>
 
 <div class="wnd-pane" data-pane="req" role="tabpanel">
 <div class="rq-lock" id="rqLock" hidden><svg class="ico"><use href="#i-lock"/></svg><span data-i18n="rq.lock">Заявки на сброс пароля видит только администратор.</span></div>
 <div class="rq-empty" id="rqEmpty" hidden><svg class="ico"><use href="#i-check"/></svg><span data-i18n="rq.empty">Новых заявок нет</span></div>
 <table id="pwdTable"><thead><tr><th>REQ_ID</th><th data-i18n="a.user">Сотрудник</th><th data-i18n="a.act">Действие</th></tr></thead><tbody id="pwdBody"></tbody></table>
+</div>
+
+<div class="wnd-pane" data-pane="stn" role="tabpanel">
+<section class="surf pf-card stn-card">
+<h3><span data-i18n="stn.polar.h">Полярная ночь по датам</span><i data-hint="polar" hidden></i></h3>
+<p data-i18n="stn.polar.hint">Включается сама в день «с» и выключается после дня «по»: ночное оформление и северное сияние появляются на всех устройствах станции одновременно. Расписание общее, его меняет только администратор.</p>
+<div class="stn-now" id="stnNow" data-on="0"><svg class="ico"><use href="#i-moon"/></svg><div><b id="stnNowT">—</b><span id="stnNowD">—</span></div></div>
+<form class="stn-form" id="stnForm" novalidate>
+<label class="st-row"><div><b data-i18n="stn.en">Расписание включено</b><span class="d" data-i18n="stn.en.d">Выключите, чтобы полярная ночь не включалась по датам.</span></div><span class="sw"><input type="checkbox" id="stnEn"><i></i></span></label>
+<label class="st-row"><div><b data-i18n="stn.year">Повторять каждый год</b><span class="d" data-i18n="stn.year.d">Одни и те же числа каждый год. Без повтора задаются полные даты.</span></div><span class="sw"><input type="checkbox" id="stnYear"><i></i></span></label>
+<div class="stn-dates">
+<label class="field"><span class="lbl" data-i18n="stn.from">Включить с</span><input class="inp" id="stnFrom" inputmode="numeric" autocomplete="off" maxlength="10"></label>
+<label class="field"><span class="lbl" data-i18n="stn.to">Выключить после (включительно)</span><input class="inp" id="stnTo" inputmode="numeric" autocomplete="off" maxlength="10"></label>
+</div>
+<p class="cb-err" id="stnErr" role="alert" hidden></p>
+<div class="stn-act" id="stnAct"><button type="submit" class="btn btn-pri" id="stnSave" data-i18n="stn.save">Сохранить расписание</button><button type="button" class="btn btn-ghost" id="stnDef" data-i18n="stn.def">Вернуть даты Норильска</button></div>
+</form>
+<p class="notice" id="stnRo" hidden><svg class="ico"><use href="#i-lock"/></svg><span data-i18n="stn.ro">Расписание можно только смотреть: менять его может администратор.</span></p>
+<p class="stn-note"><svg class="ico"><use href="#i-info"/></svg><span data-i18n="stn.tz">Даты считаются по времени станции (UTC+7, Норильск), а не по часовому поясу вашего экрана. Для Норильска полярная ночь идёт примерно с 30 ноября по 13 января; источники расходятся на 1–2 дня, поэтому даты можно поправить.</span></p>
+</section>
+</div>
 </div>
 </div>
 </section>
@@ -533,8 +609,10 @@
 <button type="button" role="tab" data-cat="perf" aria-selected="false"><svg class="ico"><use href="#i-gauge"/></svg><span data-i18n="set.c.perf">Производительность</span></button>
 <button type="button" role="tab" data-cat="hw" aria-selected="false"><svg class="ico"><use href="#i-chip"/></svg><span data-i18n="set.c.hw">Оборудование</span></button>
 <button type="button" role="tab" data-cat="db" aria-selected="false"><svg class="ico"><use href="#i-db"/></svg><span data-i18n="set.c.db">База данных и бэкап</span></button>
+<button type="button" role="tab" data-cat="sys" aria-selected="false"><svg class="ico"><use href="#i-info"/></svg><span data-i18n="set.c.sys">О системе</span></button>
 </nav>
 <div class="st-main">
+<div class="st-where surf" id="stWhere" data-mode="local"><svg class="ico"><use href="#i-db"/></svg><div><b id="stWhereT">—</b><span id="stWhereD">—</span></div><span class="pill" id="stWherePill">—</span></div>
 
 <section class="st-pane on" data-pane="ui" role="tabpanel">
 <h3 data-i18n="set.c.ui">Интерфейс</h3>
@@ -554,8 +632,6 @@
 <button type="button" class="bg-card" data-bg="mesh" aria-pressed="false"><span class="bg-prev" data-b="mesh"></span><b data-i18n="bg.mesh">Градиент</b></button>
 <button type="button" class="bg-card" data-bg="plain" aria-pressed="false"><span class="bg-prev" data-b="plain"></span><b data-i18n="bg.plain">Однотонный</b></button>
 </div>
-<div class="st-sep"></div>
-<div class="st-row"><div><b data-i18n="set.polar">Полярная ночь 24/7</b><span class="d" data-i18n="set.polar.d">Глубокие сумерки, плотная пурга и северное сияние: на экране входа и в фоне рабочей области.</span></div><label class="sw"><input type="checkbox" id="chkPolar"><i></i></label></div>
 <div class="st-sep"></div>
 <div class="st-row"><div><b data-i18n="set.accent">Акцентный цвет</b><span class="d" data-i18n="set.accent.d">Меняет переменную --acc: кнопки, активные элементы, графики.</span></div></div>
 <div class="acc-row" id="accRow">
@@ -625,6 +701,21 @@
 </div>
 <div class="st-card surf"><div class="st-stat" id="dbStat"></div></div>
 </section>
+<section class="st-pane" data-pane="sys" role="tabpanel">
+<h3 data-i18n="set.c.sys">О системе</h3>
+<div class="st-card surf">
+<div class="st-row"><div><b data-i18n="sys.ver">Версия</b><span class="d" data-i18n="sys.ver.d">Версия страницы, открытой сейчас; она же показана на экране входа.</span></div><span class="pill" id="sysVer" data-ver>—</span></div>
+<div class="st-sep"></div>
+<div class="st-row"><div><b data-i18n="sys.build">Сборка</b><span class="d" data-i18n="sys.build.d">Отпечаток файлов сайта. Если у двух устройств он разный, они открыли разные выкладки: обновите страницу.</span></div><span class="pill mono" id="sysBuild">—</span></div>
+<div class="st-sep"></div>
+<div class="st-row"><div><b data-i18n="sys.mode">Режим работы</b><span class="d" id="sysModeD">—</span></div><span class="pill" id="sysMode">—</span></div>
+<div class="st-sep"></div>
+<div class="st-row"><div><b data-i18n="sys.srv">Сервер синхронизации</b><span class="d" id="sysSrvD">—</span></div><span class="pill" id="sysSrv">—</span></div>
+</div>
+<div class="st-card surf">
+<div class="st-row"><div><b data-i18n="sys.upd">Обновления</b><span class="d" id="sysUpdD">—</span></div><button type="button" class="btn btn-sm" id="sysChk" data-act="check"><span data-i18n="sys.chk">Проверить сейчас</span></button></div>
+</div>
+</section>
 
 </div>
 </div>
@@ -636,10 +727,43 @@
 <section class="wnd lg float hw" role="dialog" aria-modal="true" aria-labelledby="hwTitle">
 <header class="wnd-head"><div><h2 id="hwTitle" data-i18n="hw.title">Подключение оборудования</h2><p class="mono" id="hwSub" data-i18n="hw.sub">Система ждёт реальные данные: ESP32 по USB или шлюз FastAPI.</p></div><button type="button" class="btn btn-ghost btn-sm btn-ic" data-close aria-label="Закрыть" data-i18n-aria="common.close"><svg class="ico"><use href="#i-x"/></svg></button></header>
 <nav class="wnd-tabs" role="tablist">
+<button type="button" class="wnd-tab" role="tab" data-tab="stand" aria-selected="false"><svg class="ico"><use href="#i-thermo"/></svg><span data-i18n="sl.title">Живой стенд НТПИС</span></button>
 <button type="button" class="wnd-tab on" role="tab" data-tab="link" aria-selected="true"><span data-i18n="hw.tab1">Подключение</span></button>
 <button type="button" class="wnd-tab" role="tab" data-tab="guide" aria-selected="false"><span data-i18n="hw.tab2">Инструкция для инженеров</span></button>
 </nav>
 <div class="wnd-body">
+
+<div class="wnd-pane" data-pane="stand" role="tabpanel">
+<div class="sl" id="sl" data-k="off" aria-label="Живой стенд: крупные показания в реальном времени" data-i18n-aria="sl.aria">
+<div class="sl-banner" id="slBanner"><svg class="ico sl-ico" aria-hidden="true"><use id="slIco" href="#i-plug"/></svg><div><b id="slBannerT" role="status" aria-live="assertive">—</b><span id="slBannerD"></span></div></div>
+<ol class="sl-ph" id="slPh" aria-label="Ход эксперимента" data-i18n-aria="sl.p.h">
+<li data-p="ok" data-s="wait"><b>1</b><span data-i18n="sl.p.1">Норма</span><small></small></li>
+<li data-p="heat" data-s="wait"><b>2</b><span id="slP2">Нагрев горелкой</span><small></small></li>
+<li data-p="freeze" data-s="wait"><b>3</b><span data-i18n="sl.p.3">Заморозка баллончиком −55…−60 °C</span><small></small></li>
+</ol>
+<div class="sl-main">
+<div class="sl-num"><div class="sl-lab"><small data-i18n="sl.t">Температура стыка</small></div><div class="sl-big"><b id="slT">—</b><u>°C</u></div>
+<div class="sl-pair"><div id="slPSrc"><div class="sl-lab"><small data-i18n="sl.src" data-hint="ir">Датчик показывает</small></div><b id="slSrc">—</b></div><div id="slPEst"><div class="sl-lab"><small data-i18n="sl.est" data-hint="ekf">Edge-PINN считает</small></div><b id="slEst">—</b></div></div></div>
+<div class="sl-chart"><h3 data-i18n="sl.chart">Температура за 2 минуты</h3>
+<div class="sl-plot"><svg viewBox="0 0 640 260" preserveAspectRatio="none" role="img" aria-label="График температуры за две минуты: показание датчика и оценка Edge-PINN" data-i18n-aria="sl.c.aria"><rect class="sl-fz" id="slFz" x="0" width="640"/><line class="sl-gl" id="slZero" x1="0" x2="640"/><line class="sl-thr" id="slThr" x1="0" x2="640"/><polyline class="sl-rawL" id="slRaw" points=""/><polyline class="sl-estL" id="slEstL" points=""/></svg><span class="sl-yl hi" id="slYhi"></span><span class="sl-yl lo" id="slYlo"></span><span class="sl-yl thr" id="slThrT"></span></div>
+<ul class="sl-leg"><li class="r"><i></i><span data-i18n="sl.src">Датчик показывает</span></li><li class="e"><i></i><span data-i18n="sl.est">Edge-PINN считает</span></li><li class="t"><i></i><span id="slThrLeg"></span></li><li class="z"><i></i><span data-i18n="sl.c.fz">зона заморозки −55…−60 °C</span></li></ul>
+</div>
+</div>
+<div class="sl-stats">
+<div><div class="sl-lab"><small data-i18n="sl.i">Ток</small></div><b id="slI">—</b></div>
+<div><div class="sl-lab"><small data-i18n="sl.ta">Воздух</small></div><b id="slTa">—</b></div>
+<div><div class="sl-lab"><small data-i18n="sl.rk" data-hint="rper">R_пер</small></div><b id="slRk">—</b></div>
+<div><div class="sl-lab"><small data-i18n="sl.rul" data-hint="rul">Ресурс (RUL)</small></div><b id="slRul">—</b></div>
+</div>
+<div class="sl-bar">
+<p class="sl-line" id="slLine" data-s="off" role="status"></p>
+<div class="sl-btns"><button type="button" class="btn btn-pri" id="slConnect"><svg class="ico"><use href="#i-plug"/></svg><span data-i18n="sl.connect">Подключить стенд по USB</span></button><button type="button" class="btn" id="slOff" hidden><svg class="ico"><use href="#i-power"/></svg><span data-i18n="sl.disconnect">Отключить</span></button><button type="button" class="btn" id="slFs"><svg class="ico"><use href="#i-fit"/></svg><span id="slFsT" data-i18n="sl.full">На весь экран</span></button><i data-hint="gstand" hidden></i></div>
+</div>
+<p class="sl-no" id="slNo" hidden data-i18n="sl.connect.no">Браузер не умеет работать с USB-портом. Откройте сайт в Chrome или Edge на компьютере.</p>
+<div class="sl-demo" id="slDemo" hidden><h4 data-i18n="sl.demo.h" data-hint="stdemo">Репетиция без стенда</h4><div class="sl-btns"><button type="button" class="btn" data-sim="heat"><svg class="ico"><use href="#i-bolt"/></svg><span data-i18n="sl.sim.heat">Нагрев (демо)</span></button><button type="button" class="btn" data-sim="freeze"><svg class="ico"><use href="#i-thermo"/></svg><span data-i18n="sl.sim.freeze">Заморозка (демо)</span></button><button type="button" class="btn" data-sim="reset"><svg class="ico"><use href="#i-reset"/></svg><span data-i18n="sl.sim.reset">Сброс</span></button></div></div>
+
+</div>
+</div>
 
 <div class="wnd-pane on" data-pane="link" role="tabpanel">
 <div class="hw-status surf" id="hwStatus" data-s="idle">
@@ -696,7 +820,7 @@
 
 <article class="hg-step"><span class="hg-n">1</span><div>
 <h4 data-i18n="hw.g1.h">Что понадобится</h4>
-<ul class="hg-chips"><li>ESP32 DevKit (3,3 В)</li><li>MLX90614 · I²C 0x5A</li><li>INA219 · I²C 0x40</li><li>MPU6050 · I²C 0x68</li><li data-i18n="hw.g1.usb">USB-кабель с передачей данных</li></ul>
+<ul class="hg-chips"><li>ESP32 DevKit (3,3 В)</li><li><span data-hint="ir">MLX90614</span> · I²C 0x5A</li><li><span data-hint="ina">INA219</span> · I²C 0x40</li><li><span data-hint="mpu">MPU6050</span> · I²C 0x68</li><li data-i18n="hw.g1.usb">USB-кабель с передачей данных</li></ul>
 </div></article>
 
 <article class="hg-step"><span class="hg-n">2</span><div>
@@ -803,7 +927,7 @@ async def ws_endpoint(ws: WebSocket):
 <!-- ===== Калибровка уставки ===== -->
 <div class="wnd-wrap" id="mCalib" hidden>
 <form class="wnd sm float" id="calibForm" role="dialog" aria-modal="true" aria-labelledby="cbTitle" novalidate>
-<header class="wnd-head"><div><h2 id="cbTitle" data-i18n="cb.title">Калибровка уставки</h2><p class="mono" id="cbSensor"></p></div><button type="button" class="btn btn-ghost btn-sm btn-ic" data-close aria-label="Закрыть" data-i18n-aria="common.close"><svg class="ico"><use href="#i-x"/></svg></button></header>
+<header class="wnd-head"><div><h2><span id="cbTitle" data-i18n="cb.title">Калибровка уставки</span><i data-hint="thr" hidden></i></h2><p class="mono" id="cbSensor"></p></div><button type="button" class="btn btn-ghost btn-sm btn-ic" data-close aria-label="Закрыть" data-i18n-aria="common.close"><svg class="ico"><use href="#i-x"/></svg></button></header>
 <div class="wnd-body"><div class="form-grid">
 <div class="field"><span class="lbl" id="cbName"></span><div class="cb-big"><span id="cbCur">0</span><u id="cbUnit"></u></div></div>
 <label class="field"><span data-i18n="cb.new">Новая уставка</span><input class="inp" id="cbInput" type="number" step="any" inputmode="decimal"></label>
@@ -874,29 +998,52 @@ return { alarm: plugin.packet.temp > plugin.params.threshold };</textarea></div>
 
 <!-- ============ СКРИПТЫ ============ Порядок важен: core → auth → app.
      config.js — единственное место, где включается DEMO_MODE; demo-data.js (открытые демо-пароли для меню [?]) в боевой поставке удаляется целиком. -->
-<script src="scripts/core/config.js"></script>
-<script src="scripts/core/crypto-lite.js"></script>
-<script src="scripts/core/users-db.js"></script>
-<script src="scripts/core/i18n.js"></script>
-<script src="scripts/core/store.js"></script>
-<script src="scripts/core/demo-data.js"></script>
-<script src="scripts/auth/qr-encoder.js"></script>
-<script src="scripts/auth/qr-jury.js"></script>
-<script src="scripts/auth/frost-scene.js"></script>
-<script src="scripts/auth/frost-drops.js"></script>
-<script src="scripts/auth/frost-canvas.js"></script>
-<script src="scripts/auth/auth.js"></script>
-<script src="scripts/app/hardware-link.js"></script>
-<script src="scripts/app/plugin-pack.js"></script>
-<script src="scripts/app/plugin-host.js"></script>
-<script src="scripts/app/pinn-simulator.js"></script>
-<script src="scripts/app/sensor-autodetect.js"></script>
-<script src="scripts/app/pinn-trainer.js"></script>
-<script src="scripts/app/obsidian-graph.js"></script>
-<script src="scripts/app/scada-ui.js"></script>
-<script src="scripts/app/plugin-ui.js"></script>
-<script src="scripts/app/hardware-ui.js"></script>
-<script src="scripts/app/trainer-ui.js"></script>
-<script src="scripts/app/app-shell.js"></script>
+<div class="upd" id="updBar" role="status" aria-live="polite" hidden><svg class="ico"><use href="#i-reset"/></svg><span id="updTxt"></span><button type="button" class="btn btn-pri btn-sm" id="updGo" data-i18n="upd.go" title="Страница перезагрузится; ваши настройки сохранены в аккаунте." data-i18n-title="upd.hint">Обновить</button><button type="button" class="btn btn-ghost btn-sm btn-ic" id="updX" aria-label="Позже" data-i18n-aria="upd.later"><svg class="ico"><use href="#i-x"/></svg></button></div>
+
+<div id="printSheet" hidden aria-hidden="true"></div>
+<script src="scripts/core/config.js?v=981f5e06"></script>
+<script src="scripts/core/crypto-lite.js?v=30d7cc25"></script>
+<script src="scripts/core/users-db.js?v=4cf3451c"></script>
+<script src="scripts/core/i18n.js?v=00f787ca"></script>
+<script src="scripts/core/store.js?v=398edf46"></script>
+<script src="scripts/core/storm-gate.js?v=9e0f658d"></script>
+<script src="scripts/core/update-watcher.js?v=df023e7d"></script>
+<script src="scripts/core/net.js?v=6e8f9fdc"></script>
+<script src="scripts/core/net-docs.js?v=54bf4f76"></script>
+<script src="scripts/core/net-plant.js?v=90431147"></script>
+<script src="scripts/core/users-remote.js?v=016cd5b6"></script>
+<script src="scripts/core/demo-data.js?v=d6c07bbe"></script>
+<script src="scripts/auth/qr-encoder.js?v=3f150a94"></script>
+<script src="scripts/auth/qr-jury.js?v=a8262650"></script>
+<script src="scripts/auth/frost-scene.js?v=4531d535"></script>
+<script src="scripts/auth/frost-drops.js?v=abb905cc"></script>
+<script src="scripts/auth/frost-canvas.js?v=2a7a371b"></script>
+<script src="scripts/auth/auth.js?v=8586d349"></script>
+<script src="scripts/auth/auth-recover.js?v=bc3eaa05"></script>
+<script src="scripts/auth/auth-demo.js?v=67b6bb9b"></script>
+<script src="scripts/app/ui-kit.js?v=240e1f26"></script>
+<script src="scripts/app/ui-select.js?v=286761e4"></script>
+<script src="scripts/app/hints.js?v=8e1b7913"></script>
+<script src="scripts/app/hardware-link.js?v=bfd811c6"></script>
+<script src="scripts/app/plugin-pack.js?v=2acc3ec5"></script>
+<script src="scripts/app/plugin-host.js?v=042b9bbc"></script>
+<script src="scripts/app/pinn-simulator.js?v=3ffd34f1"></script>
+<script src="scripts/app/sensor-autodetect.js?v=3cabbac9"></script>
+<script src="scripts/app/xlsx-lite.js?v=36fc66d4"></script>
+<script src="scripts/app/archive-io.js?v=bf7bf7b0"></script>
+<script src="scripts/app/pinn-trainer.js?v=f8a8f199"></script>
+<script src="scripts/app/obsidian-graph.js?v=a7310044"></script>
+<script src="scripts/app/plugin-effects.js?v=a071f57e"></script>
+<script src="scripts/app/scada-ui.js?v=e496594b"></script>
+<script src="scripts/app/plugin-ui.js?v=1ad1f03c"></script>
+<script src="scripts/app/hardware-ui.js?v=48fb4e3b"></script>
+<script src="scripts/app/stand-live.js?v=69410789"></script>
+<script src="scripts/app/trainer-ui.js?v=87f98295"></script>
+<script src="scripts/app/profile-ui.js?v=6eaf63fd"></script>
+<script src="scripts/app/settings-ui.js?v=4952572c"></script>
+<script src="scripts/app/theme-fx.js?v=09956548"></script>
+<script src="scripts/app/update-ui.js?v=deea4be0"></script>
+<script src="scripts/app/glance-ui.js?v=6758ccf2"></script>
+<script src="scripts/app/app-shell.js?v=a1c29330"></script>
 </body>
 </html>

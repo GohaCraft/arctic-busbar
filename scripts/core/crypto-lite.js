@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/core/crypto-lite.js  (криптопримитивы на чистом JS, БЕЗ UI и БЕЗ зависимостей)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/core/crypto-lite.js  (криптопримитивы на чистом JS, БЕЗ UI и БЕЗ зависимостей)
    SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, TOTP/HOTP, JWT-образные токены (HS256), base64url, сравнение за постоянное время.
 
    Зачем свой SHA-256, если есть crypto.subtle: WebCrypto доступен ТОЛЬКО в «безопасном контексте» (https:// или localhost).

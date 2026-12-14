@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: tests/e2e-stage2-app.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: tests/e2e-stage2-app.js
    Набор ЭТАПА 2 (адаптирован под этапы 3–5: пятый раздел «Обучение PINN» в Ribbon и шестая кнопка нижнего Dock) — внутренний интерфейс #app: каркас (Ribbon / статус-бар / Workspace / Inspector), матрица датчиков, граф Obsidian,
    три демо-сценария, журнал аудита с откатом, плагины, окно «Профиль» («Подключить телефон»: личный QR-токен и PIN по нажатию, RBAC, заявки), окно «Настройки» (темы, акцент, 6 языков, бэкап),
    телефон 390×844 (верхняя полоса, нижний Dock, карточки вместо таблиц), 0 ошибок консоли / 0 запросов 404.
@@ -16,8 +16,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const ONLY = (process.env.ABAI_ONLY || '').split(',').filter(Boolean), want = n => !ONLY.length || ONLY.indexOf(String(n)) >= 0;
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, name) }).catch(() => {});
 
+/* этап 6: аккаунт жюри при первом входе видит обучающий тур «1 взгляда» (окно поверх экрана). Старые наборы проверяют другое, поэтому «нажимают» пропуск сами; сам тур проверяет tests/e2e-stage6.js */
+const SKIP_TOUR = () => { const go = () => new MutationObserver(() => { const b = document.querySelector('.tour [data-t=skip]'); if (b) b.click(); }).observe(document.documentElement, { childList: true, subtree: true }); if (document.documentElement) go(); else document.addEventListener('DOMContentLoaded', go); };
 async function fresh(browser, opts = {}) {
   const ctx = await browser.newContext(Object.assign({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true }, opts));
+  await ctx.addInitScript(() => { window.ABAI_CONFIG = Object.assign({}, window.ABAI_CONFIG || {}, { API_BASE: 'none' }); });   // статический тест-сервер без API: без лишней пробы /api/v1/health (404 в консоли)
+  await ctx.addInitScript(SKIP_TOUR);
   const page = await ctx.newPage(); const logs = [];
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', e => logs.push('PAGEERROR: ' + e.message));
@@ -97,10 +101,10 @@ const nodePos = (page, pred) => page.evaluate(pr => {
   /* ============ 3. топбар и меню демо ============ */
   await section(3, 'Topbar: метрики, часы UTC+7, меню «Испытания стенда»', async () => {
     ({ ctx, page, logs } = await fresh(browser)); await loginAs(page, 'eng.rza', 'admin123');
-    const t = await page.evaluate(() => ({ core: document.getElementById('coreStatus').innerText, m: ['tU', 'tI', 'tT', 'tRul', 'tSrc'].map(i => document.getElementById(i).textContent), sec: document.getElementById('secTitle').textContent, demo: document.getElementById('btnDemo').innerText }));
+    const t = await page.evaluate(() => ({ core: document.getElementById('coreStatus').innerText, m: ['tU', 'tI', 'tT', 'tRul', 'tSrc'].map(i => document.getElementById(i).textContent), sec: document.getElementById('secTitle').textContent, demo: document.getElementById('btnDemo').innerText + ' | ' + document.getElementById('btnDemo').getAttribute('aria-label') }));
     ok(/PINN Core/i.test(t.core) && /Online|симуляц/i.test(t.core), 'слева: заголовок раздела + чип источника данных «PINN Core · симуляция» (DEMO) / «Online» (железо)', t.core);
     ok(/^11[01]\.\d$/.test(t.m[0]) && +t.m[1] > 600 && /^\d+\.\d$/.test(t.m[2]) && /ч|h/.test(t.m[3]) && /ВВОД 1/.test(t.m[4]), 'по центру: 110 кВ / ток / стык °C / RUL / ВВОД 1', t.m.join(' | '));
-    ok(/Испытания стенда/.test(t.demo), 'справа: выпадающее меню «Испытания стенда (Demo)»', t.demo);
+    ok(/Испытания стенда/.test(t.demo) && /Demo/.test(t.demo), 'справа: выпадающее меню «Испытания стенда (Demo)» (на ноутбуке ≤ 1460 px подпись свёрнута в «Demo», имя кнопки остаётся в aria-label)', t.demo);
     const c1 = await page.textContent('#tClock'); await sleep(1100); const c2 = await page.textContent('#tClock');
     ok(/^\d\d:\d\d:\d\d$/.test(c1) && c1 !== c2 && (await page.textContent('#tzLabel')) === 'UTC+7', 'живые часы тикают, метка UTC+7', c1 + ' → ' + c2);
     const exp = await page.evaluate(() => new Date(Date.now() + 7 * 36e5).toISOString().slice(11, 16)); ok(c2.slice(0, 5) === exp, 'часы показывают красноярское время (UTC+7)', c2 + ' vs ' + exp);
@@ -225,9 +229,9 @@ const nodePos = (page, pred) => page.evaluate(pr => {
     ({ ctx, page, logs } = await fresh(browser)); await loginAs(page, 'eng.rza', 'admin123');
     await openProfile(page, 'id');
     const p = await page.evaluate(() => ({ title: document.getElementById('pfTitle').textContent, name: empName.textContent, id: empId.textContent, role: empRole.textContent, badge: empBadge.textContent, sess: empSess.textContent, cfg: cfgString.textContent, tabs: [...document.querySelectorAll('#mProfile .wnd-tab')].map(t => t.dataset.tab).join(','), w: document.querySelector('#mProfile .wnd').getBoundingClientRect().width }));
-    ok(/Профиль сотрудника/.test(p.title) && /управление доступом/i.test(p.title), 'заголовок «Профиль сотрудника и управление доступом»', p.title);
+    ok(/Профиль/.test(p.title) && /доступ/i.test(p.title), 'заголовок окна «Профиль и доступ»', p.title);
     ok(p.name === 'Левицкий А.Р.' && p.id === '1073819' && /Главный Инженер РЗА/.test(p.role) && /Admin|Админ/i.test(p.badge), 'ФИО, табельный ID, должность, плашка роли', JSON.stringify([p.name, p.id, p.role, p.badge]));
-    ok(p.tabs === 'id,rbac,req', '3 вкладки: профиль / RBAC / заявки'); ok(p.cfg.length > 8, 'конфиг-строка сессии #cfgString', p.cfg);
+    ok(p.tabs === 'id,dev,rbac,req,stn', '5 разделов: профиль / устройства / права / заявки / станция', p.tabs); ok(p.cfg.length > 8, 'конфиг-строка сессии #cfgString', p.cfg);
     const myPerms = uid => page.evaluate(uid => { const perms = UsersDB.permsOf(uid), li = [...document.querySelectorAll('#pfPerms li')]; return { n: li.length, same: li.every(x => (x.dataset.on === '1') === !!perms[x.dataset.perm]), on: li.filter(x => x.dataset.on === '1').length, txt: li.map(x => x.dataset.perm + '=' + x.dataset.on).join(' ') }; }, uid);
     const mp = await myPerms('1073819'); ok(mp.n === 4 && mp.same && mp.on === 4, 'блок «Мои права доступа»: 4 права, у главного инженера РЗА выданы все', mp.txt);
     const s1 = await page.textContent('#empSess'); await sleep(2200); ok((await page.textContent('#empSess')) !== s1 && /\d\d:\d\d/.test(s1), 'живой таймер сессии тикает', s1 + ' → ' + (await page.textContent('#empSess')));
@@ -333,7 +337,7 @@ const nodePos = (page, pred) => page.evaluate(pr => {
   await section(10, 'Настройки: темы, акцент, анимации, часовой пояс, 6 языков без перезагрузки', async () => {
     ({ ctx, page, logs } = await fresh(browser)); await loginAs(page, 'eng.rza', 'admin123');
     await page.evaluate(() => { window.__noReload = 1; }); await page.click('#btnSettings'); await sleep(700);
-    const cats = await page.evaluate(() => [...document.querySelectorAll('#mSettings .st-nav button')].map(b => b.dataset.cat).join(',')); ok(cats === 'ui,lang,perf,hw,db', 'меню категорий: Интерфейс / Язык / Производительность / Оборудование / БД', cats);
+    const cats = await page.evaluate(() => [...document.querySelectorAll('#mSettings .st-nav button')].map(b => b.dataset.cat).join(',')); ok(cats === 'ui,lang,perf,hw,db,sys', 'меню категорий: Интерфейс / Язык / Производительность / Оборудование / БД / О системе (этап 6: версия, обновление, резервные копии)', cats);
     ok(await page.evaluate(() => document.querySelectorAll('#themeGrid .theme-card').length === 3 && document.querySelectorAll('#langGrid .lang-btn').length === 6), '3 темы и 6 языков'); await shot(page, 's2_settings.png');
     const bgs = {}; for (const t of ['amber', 'light', 'dark']) { await page.click('#themeGrid .theme-card[data-theme="' + t + '"]'); await sleep(450); bgs[t] = await page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor, getComputedStyle(document.getElementById('app')).getPropertyValue('--acc').trim()].join('|')); }
     ok(new Set(Object.values(bgs).map(v => v.split('|')[1])).size === 3 && Object.keys(bgs).every(k => bgs[k].startsWith(k)), 'темы Dark Obsidian / Amber Industrial / Light Engineering мгновенно меняют палитру', JSON.stringify(bgs));
@@ -497,7 +501,7 @@ const nodePos = (page, pred) => page.evaluate(pr => {
   /* ============ 15. телефон ============ */
   await section(15, 'Телефон 390×844: верхняя полоса 42 px, нижний Dock, карточки вместо таблиц, окна-шторки', async () => {
     ({ ctx, page, logs } = await fresh(browser, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })); await loginAs(page, 'eng.rza', 'admin123', true);
-    const m = await page.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(); return { top: Math.round(r('top').height), rb: getComputedStyle(document.getElementById('ribbon')).display, dock: r('mdock').height, dockBtns: document.querySelectorAll('#mdock button').length, dockPos: getComputedStyle(document.getElementById('mdock')).position, sw: document.documentElement.scrollWidth, vw: innerWidth, bd: getComputedStyle(document.getElementById('mdock')).backdropFilter || getComputedStyle(document.getElementById('mdock')).webkitBackdropFilter }; });
+    const m = await page.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(); return { top: Math.round(r('top').height), rb: getComputedStyle(document.getElementById('ribbon')).display, dock: r('mdock').height, dockBtns: [...document.querySelectorAll('#mdock button')].filter(b => getComputedStyle(b).display !== 'none').length, dockPos: getComputedStyle(document.getElementById('mdock')).position, sw: document.documentElement.scrollWidth, vw: innerWidth, bd: getComputedStyle(document.getElementById('mdock')).backdropFilter || getComputedStyle(document.getElementById('mdock')).webkitBackdropFilter }; });
     ok(m.top === 42, 'верхняя стеклянная полоса 42 px', JSON.stringify(m)); ok(m.rb === 'none', 'левый Ribbon на телефоне скрыт');
     ok(m.dockPos === 'fixed' && m.dockBtns === 6 && m.dock >= 50 && /blur/.test(m.bd), 'нижний Dock: фиксированный, «морозное» стекло, 6 кнопок (датчики, граф, аудит, плагины, обучение, настройки)', JSON.stringify(m));
     ok(m.sw <= m.vw, 'нет горизонтального переполнения на главной');

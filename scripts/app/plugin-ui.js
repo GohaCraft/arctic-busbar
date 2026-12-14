@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/plugin-ui.js  (ЭТАП 3)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/plugin-ui.js  (ЭТАП 3)
    Окно #mPlugin: «Добавить плагин» (папка с manifest.json и точкой входа ИЛИ один файл-код) и «Параметры плагина».
 
    • Вкладка «Папка плагина»: перетаскивание папки или «Выбрать папку…» → PluginPack читает дерево, validate() проверяет manifest, лимиты и код,
@@ -36,7 +36,7 @@ const setErr = m => { const e = $('plErr'); if (e) e.textContent = m || ''; };
 /* текст под вкладками: что именно произойдёт с кодом плагина */
 function noteFor(kind) {
   const m = PH() ? PH().mode() : 'none';
-  const k = kind === 'py' ? 'p.note.py' : kind === 'cfg' ? 'p.note.cfg' : m === 'worker' ? 'p.note.js' : m === 'inline' ? 'p.note.inline' : 'p.note.none';
+  const k = kind === 'py' ? 'p.note.py' : kind === 'cfg' ? 'p.note.cfg' : m === 'worker' ? 'p.note.js' : 'p.note.none';
   setI18n($('plNote').querySelector('span'), k);
 }
 

@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: tests/e2e-stage3.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: tests/e2e-stage3.js
    Сквозной набор ЭТАПОВ 3, 4 и 5 в настоящем Chromium (Playwright):
    — этап 3 («Глубокий редизайн и security-аудит»):
      1  Zero Trust: подложенные abai.perms_override / abai.pass_override в localStorage не действуют; сессия и конфигурация неизменяемы;
@@ -50,8 +50,16 @@ function track(page, logs) {
   page.on('requestfailed', r => logs.push('REQFAILED: ' + r.url()));
   page.on('response', r => { if (r.status() >= 400) logs.push('HTTP ' + r.status() + ': ' + r.url()); });
 }
+/* «Полярная ночь» включается расписанием по датам (этап 6), а сегодня может быть любой день: чтобы небо и фон в проверках не зависели от даты запуска,
+   расписание в контексте по умолчанию выключено (ключ ставится, только если его ещё нет: блок 5 и блок 24 задают своё расписание сами) */
+const POLAR_OFF = () => { try { if (localStorage.getItem('abai.polar') === null) localStorage.setItem('abai.polar', JSON.stringify({ v: 1, enabled: false, yearly: true, from: '11-30', to: '01-13' })); } catch (e) { /* хранилище недоступно */ } };
+/* этап 6: аккаунт жюри при первом входе видит обучающий тур «1 взгляда» (окно поверх экрана). Старые наборы проверяют другое, поэтому «нажимают» пропуск сами; сам тур проверяет tests/e2e-stage6.js */
+const SKIP_TOUR = () => { const go = () => new MutationObserver(() => { const b = document.querySelector('.tour [data-t=skip]'); if (b) b.click(); }).observe(document.documentElement, { childList: true, subtree: true }); if (document.documentElement) go(); else document.addEventListener('DOMContentLoaded', go); };
 async function fresh(browser, opts = {}, init) {
   const ctx = await browser.newContext(Object.assign({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true }, opts));
+  await ctx.addInitScript(POLAR_OFF);
+  await ctx.addInitScript(SKIP_TOUR);
+  await ctx.addInitScript(() => { window.ABAI_CONFIG = Object.assign({}, window.ABAI_CONFIG || {}, { API_BASE: 'none' }); });   // статический тест-сервер без API: без лишней пробы /api/v1/health
   if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage(); const logs = [];
   track(page, logs);
@@ -124,7 +132,7 @@ const archLoaded = (page, ms) => waitFor(page, () => document.getElementById('pn
 const trainDone = (page, ms) => waitFor(page, () => !document.getElementById('pnRes').hidden, null, ms || 30000);
 const crashDone = (page, ms) => waitFor(page, () => [...document.querySelectorAll('#ptBody .pt-res')].every(p => p.dataset.s === 'pass' || p.dataset.s === 'fail') && !document.getElementById('ptAll').disabled, null, ms || 40000);
 const FACTORY = '6.99/3.8/6';
-const prodInit = () => { window.ABAI_CONFIG = { DEMO_MODE: false }; };
+const prodInit = () => { window.ABAI_CONFIG = { DEMO_MODE: false, API_BASE: 'none' }; };
 async function closeHw(page) { const o = await page.evaluate(() => { const w = document.getElementById('mHardware'); return !!w && !w.hidden; }); if (o) { await page.keyboard.press('Escape'); await sleep(500); } return o; }   // в боевом режиме окно оборудования открывается само
 
 (async () => {
@@ -155,7 +163,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
       const r = {}, t = (n, f) => { try { f(); r[n] = 'mutated'; } catch (e) { r[n] = 'blocked'; } };
       t('session.has', () => { Store.session.has = () => true; }); t('session.user', () => { Store.session.user = { id: '1' }; }); t('user.perms', () => { Store.session.user.perms.CAN_EDIT_PINN = true; });
       t('user.role', () => { Store.session.user.role = 'admin'; }); t('Store.session', () => { Store.session = {}; }); t('UsersDB.setPerm', () => { UsersDB.setPerm = () => ({ ok: true }); });
-      t('UsersDB.qr', () => { UsersDB.qr.issue = () => ({ ok: true }); }); t('ABAI_CONFIG.DEMO_MODE', () => { ABAI_CONFIG.DEMO_MODE = false; }); t('window.ABAI_CONFIG', () => { window.ABAI_CONFIG = { DEMO_MODE: false }; });
+      t('UsersDB.qr', () => { UsersDB.qr.issue = () => ({ ok: true }); }); t('ABAI_CONFIG.DEMO_MODE', () => { ABAI_CONFIG.DEMO_MODE = false; }); t('window.ABAI_CONFIG', () => { window.ABAI_CONFIG = { DEMO_MODE: false, API_BASE: 'none' }; });
       t('CryptoLite', () => { CryptoLite.verifyPassword = () => true; });
       r.after = { has: Store.session.has('CAN_EDIT_PINN'), role: Store.session.user.role, demo: ABAI_CONFIG.DEMO_MODE, admin: Store.session.isAdmin(), mode: document.body.dataset.mode };
       return r;
@@ -252,7 +260,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     const app = await page.evaluate(() => ({ btn: !!document.getElementById('btnDemo'), reset: !!document.getElementById('rowReset'), src: PINN.source(), live: PINN.isLive(), core: (document.getElementById('coreLbl') || {}).textContent, hist: PINN.series('temp').t.length }));
     ok(app.btn && app.reset && app.src === 'sim' && app.live && /симуляция/.test(app.core) && app.hist > 100, 'в приложении есть «Испытания стенда», источник данных — симулятор, статус «PINN Core · симуляция»', JSON.stringify(app));
     await page.click('#btnDemo'); await sleep(500);
-    ok(await page.evaluate(() => [...document.querySelectorAll('#demoMenu .dm-item')].map(x => x.dataset.k).join() === 'heat,spoof,blackout,reset'), 'в меню три сценария (Нагрев, Пурга, Блэкаут) и сброс');
+    ok(await page.evaluate(() => [...document.querySelectorAll('#demoMenu .dm-item')].map(x => x.dataset.k).join() === 'heat,spoof,blackout,freeze,reset'), 'в меню четыре испытания (Нагрев, Пурга, Блэкаут, Шоковая заморозка) и сброс');
     for (const k of ['heat', 'spoof', 'blackout']) {
       await page.click('#demoMenu [data-k="' + k + '"]'); await sleep(700);
       const sc = await page.evaluate(() => PINN.state().scenario);
@@ -266,7 +274,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
 
   /* ============ 4. DEMO_MODE=false ============ */
   await section(4, 'DEMO_MODE=false: нет [?] и тестовых кнопок, датчики OFFLINE «—», окно оборудования, живые данные по WebSocket, потеря связи', async () => {
-    ({ ctx, page, logs } = await fresh(browser, {}, () => { window.ABAI_CONFIG = { DEMO_MODE: false }; }));
+    ({ ctx, page, logs } = await fresh(browser, {}, () => { window.ABAI_CONFIG = { DEMO_MODE: false, API_BASE: 'none' }; }));
     const sockets = [], cmds = [];
     await page.routeWebSocket(/127\.0\.0\.1:8765\/ws/, ws => { sockets.push(ws); ws.onMessage(m => { cmds.push(String(m)); if (String(m).includes('i2c_scan')) ws.send(JSON.stringify({ i2c: [90, 64, 104] })); }); });
     await page.goto(URL); await page.waitForSelector('#loginUser'); await sleep(1100);
@@ -287,7 +295,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     /* окно «Подключение оборудования» */
     await page.evaluate(() => HardwareUI.open()); await sleep(700);
     const hw = await page.evaluate(() => ({ open: document.getElementById('mHardware').dataset.open, st: document.getElementById('hwStateT').textContent, scan: !!document.getElementById('hwScan'), tabs: [...document.querySelectorAll('#mHardware .wnd-tab')].map(t => t.dataset.tab) }));
-    ok(hw.open === '1' && /Нет подключения/.test(hw.st) && hw.scan && hw.tabs.length === 2 && hw.tabs.indexOf('guide') >= 0, 'окно «Подключение оборудования»: статус, «Поиск устройств COM / I²C», вкладка «Инструкция для инженеров»', JSON.stringify(hw));
+    ok(hw.open === '1' && /Нет подключения/.test(hw.st) && hw.scan && hw.tabs.join() === 'stand,link,guide', 'окно «Подключение оборудования»: статус, «Поиск устройств COM / I²C», вкладки «Живой стенд» (этап 6) / «Связь» / «Инструкция для инженеров»', JSON.stringify(hw));
     await shot(page, 's3-4-hw-modal.png');
     await page.click('#mHardware [data-tab="guide"]'); await sleep(450);
     const gd = await page.evaluate(() => { const x = (document.querySelector('#mHardware .wnd-pane.on') || {}).textContent || ''; return { len: x.length, mlx: /MLX90614/.test(x), ina: /INA219/.test(x), mpu: /MPU6050/.test(x), fast: /FastAPI/.test(x), sda: /SDA/.test(x) && /SCL/.test(x), json: /"t"/.test(x) || /JSON/.test(x), ws: /ws:\/\/127\.0\.0\.1:8765\/ws/.test(x) }; });
@@ -322,20 +330,23 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     ok(Math.abs(R[12].l - R[12].lum) < .1 && R[0].aurora > .2 && R[12].aurora < .05, 'CSS-переменная --sky-l следует за освещённостью; северное сияние только ночью', JSON.stringify({ l: R[12].l, a0: R[0].aurora, a12: R[12].aurora }));
     await shot(page, 's3-5-day.png');
     await page.evaluate(() => FrostCanvas.setClock(null));
-    /* полярная ночь */
-    const pb = await page.evaluate(() => ({ pressed: document.getElementById('authPolar').getAttribute('aria-pressed'), data: document.documentElement.dataset.polar || '0' }));
-    await page.click('#authPolar'); await sleep(900);
+    /* полярная ночь (этап 6): кнопки на экране входа больше нет — режим включается расписанием Store.polar (общее для станции), в том числе из другой вкладки */
+    const pb = await page.evaluate(() => ({ btn: !!document.getElementById('authPolar'), key: !!document.querySelector('[data-i18n="auth.polar"]'), data: document.documentElement.dataset.polar || '0', cfg: Store.polar.get() }));
+    ok(!pb.btn && !pb.key, 'на экране входа нет кнопки «Полярная ночь 24/7»: режим включается расписанием, а не нажатием');
+    ok(pb.data === '0' && pb.cfg.enabled === false, 'на время проверки расписание выключено — небо зависит только от часов (результат не зависит от даты запуска)', JSON.stringify(pb));
+    const other = await ctx.newPage(); track(other, logs); await other.goto(URL); await other.waitForSelector('#loginUser');                        // «второе устройство» того же браузера
+    await other.evaluate(() => localStorage.setItem('abai.polar', JSON.stringify({ v: 1, enabled: true, yearly: false, from: '2000-01-01', to: '2099-12-31' })));
+    ok(await waitFor(page, () => document.documentElement.dataset.polar === '1', null, 5000), 'расписание «с 2000 по 2099» из другой вкладки включило полярную ночь здесь без перезагрузки: html[data-polar="1"]');
     await page.evaluate(() => FrostCanvas.setClock(12)); await sleep(3600);
-    const po = await page.evaluate(() => ({ pressed: document.getElementById('authPolar').getAttribute('aria-pressed'), data: document.documentElement.dataset.polar, st: FrostCanvas.stats(), ls: localStorage.getItem('abai.polar'), sky: document.getElementById('auth').dataset.sky }));
-    ok(pb.pressed === 'false' && po.pressed === 'true' && po.data === '1', 'переключатель «Полярная ночь 24/7»: aria-pressed и html[data-polar="1"]', JSON.stringify({ pb, pressed: po.pressed, data: po.data }));
+    const po = await page.evaluate(() => ({ st: FrostCanvas.stats(), sky: document.getElementById('auth').dataset.sky }));
     ok(po.st.polar > .9 && po.st.lum < .25 && po.st.aurora > .2, 'в полярную ночь даже «в полдень» (12:00) темно, виден отсвет сияния', JSON.stringify({ polar: po.st.polar, lum: po.st.lum, aurora: po.st.aurora }));
     await shot(page, 's3-5-polar.png');
     await page.evaluate(() => FrostCanvas.setClock(null));
-    await page.reload(); await page.waitForSelector('#loginUser'); await sleep(2000);
-    const rp = await page.evaluate(() => ({ pressed: document.getElementById('authPolar').getAttribute('aria-pressed'), data: document.documentElement.dataset.polar }));
-    ok(rp.pressed === 'true' && rp.data === '1', 'выбор «Полярная ночь» сохраняется между перезагрузками', JSON.stringify(rp));
-    await page.click('#authPolar'); await sleep(2500);
-    ok(await page.evaluate(() => document.documentElement.dataset.polar !== '1' && document.getElementById('authPolar').getAttribute('aria-pressed') === 'false'), 'повторное нажатие выключает режим');
+    await page.reload(); await page.waitForSelector('#loginUser'); await sleep(1600);
+    ok(await page.evaluate(() => document.documentElement.dataset.polar === '1' && Store.polar.active() === true), 'расписание переживает перезагрузку: после F5 полярная ночь включена с первого кадра');
+    await other.evaluate(() => localStorage.setItem('abai.polar', JSON.stringify({ v: 1, enabled: true, yearly: false, from: '2000-01-01', to: '2000-01-02' })));
+    ok(await waitFor(page, () => document.documentElement.dataset.polar === '0', null, 5000), 'дата «по» прошла (расписание 2000-01-01 → 2000-01-02) — режим выключился сам, кнопок и перезагрузки не нужно');
+    await other.close(); await page.evaluate(() => localStorage.setItem('abai.polar', JSON.stringify({ v: 1, enabled: false, yearly: true, from: '11-30', to: '01-13' }))); await sleep(2500);   // сцена плавно возвращается из полярной ночи
     /* стирание мышью: капли собираются и стекают */
     await page.evaluate(() => FrostCanvas.setClock(null)); await sleep(1200);
     const b = await page.evaluate(() => FrostCanvas.stats());
@@ -476,7 +487,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
   /* ============ 9. Телефон: Dock и граф ============ */
   await section(9, 'Телефон 390×844: нижний Dock не перекрывает граф и миникарту, нет горизонтальной прокрутки', async () => {
     ({ ctx, page, logs } = await fresh(browser, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })); await loginAs(page, 'eng.rza', 'admin123', true);
-    const dk = await page.evaluate(() => { const d = document.getElementById('mdock'), r = d.getBoundingClientRect(), cs = getComputedStyle(d); return { pos: cs.position, h: r.height, bottom: Math.round(innerHeight - r.bottom), btns: d.querySelectorAll('button').length, bd: cs.backdropFilter || cs.webkitBackdropFilter }; });
+    const dk = await page.evaluate(() => { const d = document.getElementById('mdock'), r = d.getBoundingClientRect(), cs = getComputedStyle(d); return { pos: cs.position, h: r.height, bottom: Math.round(innerHeight - r.bottom), btns: [...d.querySelectorAll('button')].filter(b => getComputedStyle(b).display !== 'none').length, bd: cs.backdropFilter || cs.webkitBackdropFilter }; });
     ok(dk.pos === 'fixed' && dk.btns === 6 && /blur/.test(dk.bd), 'нижняя стеклянная панель: фиксирована, размытие, 6 кнопок (датчики, граф, аудит, плагины, обучение, настройки)', JSON.stringify(dk));
     await page.tap('#mdock [data-view="graph"]'); await sleep(2600);
     const g = await page.evaluate(() => { const c = ObsidianGraph.camera(), r = document.getElementById('graphCanvas').getBoundingClientRect(), dock = document.getElementById('mdock').getBoundingClientRect(), mm = document.getElementById('miniMap'), mr = mm ? mm.getBoundingClientRect() : null; const ns = ObsidianGraph.nodes(); const xs = ns.map(n => r.left + (n.x - c.x) * c.k + r.width / 2), ys = ns.map(n => r.top + (n.y - c.y) * c.k + r.height / 2); return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys), dockTop: dock.top, vw: innerWidth, mmBottom: mr ? mr.bottom : null, mmShown: mm ? getComputedStyle(mm).display !== 'none' && mr.width > 0 : false, scroll: document.documentElement.scrollWidth, k: c.k, lod: ObsidianGraph.lod().level }; });
@@ -709,11 +720,20 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     /* 11. файл с диска (file://) в браузере без BroadcastChannel: те же сценарии идут через событие storage */
     ({ ctx, page, logs } = await fresh(browser, {}, () => { window.BroadcastChannel = undefined; }));
     const FURL = 'file://' + path.resolve(ROOT, 'index.html');
-    const openF = async () => { const p = await ctx.newPage(); track(p, logs); await p.goto(FURL); await p.waitForSelector('#loginUser'); await sleep(1100); return p; };
-    const F1 = await openF(), F2 = await openF(); await signIn(F1, 'eng.rza', 'admin123'); await signIn(F2, 'disp.smena', 'operator123');
+    /* вторая вкладка открывается из первой (window.open): так обе остаются в одной группе контекстов и делят один localStorage file:// —
+       две «независимые» вкладки file:// Chromium иногда разводит по разным процессам с разными хранилищами (это свойство браузера, а не приложения) */
+    const openF = async opener => {
+      let p; if (opener) [p] = await Promise.all([ctx.waitForEvent('page'), opener.evaluate(u => { window.open(u, '_blank'); }, FURL)]); else p = await ctx.newPage();
+      track(p, logs); if (!opener) await p.goto(FURL); await p.waitForSelector('#loginUser'); await sleep(1100); return p;
+    };
+    const F1 = await openF(), F2 = await openF(F1);
+    await F1.evaluate(() => localStorage.setItem('abai.probe.share', String(Date.now()))); await sleep(300);
+    const shared = await F2.evaluate(() => localStorage.getItem('abai.probe.share') !== null);                      // видят ли две вкладки file:// один и тот же localStorage (свойство браузера, а не приложения)
+    await signIn(F1, 'eng.rza', 'admin123'); await signIn(F2, 'disp.smena', 'operator123');
     await demoRun(F1, 'blackout'); await sleep(3500);
     const ss = await F2.evaluate(() => Store.sync.stats());
-    ok(ss.bc === false && ss.ls > 5, 'file:// без BroadcastChannel: сообщения идут через storage (bc=false, принято по localStorage)', JSON.stringify(ss));
+    const dbgF = p => p.evaluate(() => ({ mode: Net.mode(), lead: PINN.isLeader(), run: PINN.isRunning(), user: Store.session.user && Store.session.user.login, st: Store.sync.stats(), keys: Object.keys(localStorage).length, hold: Store.sync.mode(), w: (() => { try { localStorage.setItem('abai.dbg', String(Date.now())); return 'ok'; } catch (e) { return e.name; } })(), bus: (localStorage.getItem('abai.sync.bus') || '').length, lk: localStorage.getItem('abai.lead.plant'), vis: document.visibilityState, ks: Object.keys(localStorage).join(',') }));
+    ok(ss.bc === false && ss.ls > 5, 'file:// без BroadcastChannel: сообщения идут через storage (bc=false, принято по localStorage)', JSON.stringify([shared, ss, await dbgF(F1), await dbgF(F2)]));
     const f1 = await plantOf(F1), f2 = await plantOf(F2);
     ok(f1.leader && !f2.leader && f2.scen === 'blackout' && f2.alarm && f2.banner && f2.dgu === f1.dgu && f2.U < 5, 'блэкаут из первой вкладки file:// виден во второй: сценарий, тревога, баннер, ДГУ', JSON.stringify([f1.dgu, f2.dgu, f2.scen]));
     await F1.evaluate(() => Store.thr.set('T_max', 71));
@@ -757,7 +777,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     await signIn(page, 'eng.rza', 'admin123'); await sleep(300);
     const pf2 = await profileOf(page, '1073819'); ok(pf2.theme === 'dark', 'контроль: у eng.rza после смены вкладкой — Dark');
     await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('abai.settings.1073819')); s.theme = 'amber'; localStorage.setItem('abai.settings.1073819', JSON.stringify(s)); });
-    const nolog = []; const blocker = r => r.abort(); await page.route('**/scripts/core/store.js', blocker);
+    const nolog = []; const blocker = r => r.abort(); await page.route(/\/scripts\/core\/store\.js(\?.*)?$/, blocker);   // этап 6: адрес скрипта несёт метку версии «?v=…» (tools/release.py --stamp)
     const before = logs.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     const first = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, restoring: document.documentElement.classList.contains('restoring'), store: typeof window.Store }));
@@ -784,7 +804,10 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     /* ---- ПК, DEMO_MODE=true ---- */
     await openLogin({});
     let s = await snap(page);
-    ok(s.q.text === '' && s.q.spans === 0 && s.q.svg && s.q.aria && s.q.aria === s.q.title && Math.abs(s.q.w - 40) <= 2 && s.q.h === s.q.w, '#qrBtn — иконка 40×40 без текста: нет <span>, есть svg, aria-label = title', JSON.stringify(s.q));
+    ok(s.q.text === '' && s.q.spans === 0 && s.q.svg && s.q.aria && s.q.aria === s.q.title && s.q.w >= 44 && s.q.w <= 56 && s.q.h === s.q.w, '#qrBtn — квадратная иконка 44–56 px без текста: нет <span>, есть svg, aria-label = title', JSON.stringify(s.q));
+    const gm = await page.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(), q = r('qrBtn'), l = r('loginBtn'), f = r('rcvLink'), p = document.getElementById('loginPass').closest('.fld').getBoundingClientRect(); return { qLeft: q.left, lRight: l.right, qTop: q.top, lTop: l.top, qH: q.height, lH: l.height, fTop: f.top, pBottom: p.bottom, fRight: f.right, pRight: p.right, hasFoot: !!document.querySelector('#card .foot'), polar: !!document.getElementById('authPolar') }; });
+    ok(gm.qLeft >= gm.lRight - 1 && Math.abs(gm.qTop - gm.lTop) <= 1 && Math.abs(gm.qH - gm.lH) <= 1, 'кнопка QR стоит справа от «Войти в систему», в том же ряду и той же высоты (шторка открывается справа)', JSON.stringify(gm));
+    ok(gm.fTop >= gm.pBottom - 1 && gm.fTop - gm.pBottom < 30 && gm.fRight <= gm.pRight + 4 && !gm.hasFoot && !gm.polar, '«Забыли пароль?» — сразу под полем пароля у его правого края; нижней строки и кнопки «Полярная ночь» нет', JSON.stringify(gm));
     ok(s.q.exp === 'false' && s.d.aria === 'true' && s.d.inert, 'шторка закрыта: aria-hidden и inert, aria-expanded=false');
     await page.evaluate(() => I18N.set('en')); await sleep(400); let en = (await snap(page)).q;
     ok(en.text === '' && en.aria && en.aria !== s.q.aria && !/[А-Яа-яЁё]/.test(en.aria), 'смена языка не пишет текст на кнопку: остаётся иконкой, подсказка переведена', en.aria);
@@ -801,7 +824,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     await done();
 
     /* ---- ПК, DEMO_MODE=false ---- */
-    await openLogin({}, () => { window.ABAI_CONFIG = { DEMO_MODE: false }; });
+    await openLogin({}, () => { window.ABAI_CONFIG = { DEMO_MODE: false, API_BASE: 'none' }; });
     ok(await page.evaluate(() => document.body.dataset.mode === 'prod'), 'боевой режим: body[data-mode=prod]');
     const aria0 = (await snap(page)).q.aria;
     await page.click('#qrBtn'); await sleep(900); s = await snap(page);
@@ -813,7 +836,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     /* ---- телефон 390×844, DEMO_MODE=true: нижняя шторка без вкладок ---- */
     await openLogin(MOB);
     s = await snap(page);
-    ok(Math.abs(s.q.w - 42) <= 2 && s.q.h === s.q.w && s.q.text === '', 'телефон: #qrBtn — иконка 42×42 (под палец)', JSON.stringify([s.q.w, s.q.h]));
+    ok(s.q.w >= 44 && s.q.w <= 56 && s.q.h === s.q.w && s.q.text === '', 'телефон: #qrBtn — иконка не меньше 44×44 (под палец), квадратная', JSON.stringify([s.q.w, s.q.h]));
     await page.tap('#qrBtn'); await sleep(900); s = await snap(page);
     ok(s.d.tab === 'phone' && !s.tabs && !s.pc && !s.jury && s.phone && s.cells === 6 && s.cam, 'телефон: компактная шторка — 6 ячеек PIN и кнопка сканера, без вкладок и без QR жюри', JSON.stringify([s.d.tab, s.tabs, s.cells]));
     ok(s.d.w <= 390 && s.d.w >= 340 && Math.abs(s.d.vh - s.d.b) <= 16 && s.d.h <= s.d.vh * .5 && s.dim === await page.evaluate(() => I18N.t('qr.enter')), 'шторка прижата к низу экрана, ширина экрана, высота ≤ 50 %, подсказка «код с экрана ПК»', JSON.stringify(s.d));
@@ -850,12 +873,12 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     const kb = {};
     for (const h of [844, 560, 480, 380, 320]) {
       await page.setViewportSize({ width: 390, height: h }); await sleep(700); await page.evaluate(() => document.getElementById('loginPass').focus()); await sleep(450);
-      kb[h] = await page.evaluate(() => { const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) }; }, cs = (sel, p) => parseFloat(getComputedStyle(document.querySelector(sel))[p]); return { vh: innerHeight, kbd: document.documentElement.classList.contains('kbd'), tight: document.documentElement.classList.contains('kbd-tight'), user: r('loginUser'), pass: r('loginPass'), btn: r('loginBtn'), foot: (() => { const b = document.querySelector('#card .foot').getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) }; })(), brand: cs('#card .brand-row', 'paddingTop'), pane: cs('#card .pane', 'paddingTop'), footP: cs('#card .foot', 'paddingTop'), scrollY: scrollY }; });
+      kb[h] = await page.evaluate(() => { const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) }; }, cs = (sel, p) => parseFloat(getComputedStyle(document.querySelector(sel))[p]); return { vh: innerHeight, kbd: document.documentElement.classList.contains('kbd'), tight: document.documentElement.classList.contains('kbd-tight'), user: r('loginUser'), pass: r('loginPass'), btn: r('loginBtn'), foot: (() => { const b = document.querySelector('#card .act').getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) }; })(), brand: cs('#card .brand-row', 'paddingTop'), pane: cs('#card .pane', 'paddingTop'), footP: cs('#card .pane', 'rowGap'), scrollY: scrollY }; });
     }
     ok([844, 560, 480, 380, 320].every(h => kb[h].user.top >= 0 && kb[h].pass.bottom <= h && kb[h].btn.bottom <= h && kb[h].scrollY === 0), 'при высоте 844 / 560 / 480 / 380 / 320 пикселей поле пароля и «Войти в систему» видны без прокрутки', JSON.stringify([844, 560, 480, 380, 320].map(h => [h, kb[h].btn.bottom])));
-    ok([844, 560, 480, 380, 320].every(h => kb[h].foot.bottom <= h), 'карточка целиком (вместе с нижней строкой) помещается даже при высоте 320 px', JSON.stringify([380, 320].map(h => kb[h].foot.bottom)));
+    ok([844, 560, 480, 380, 320].every(h => kb[h].foot.bottom <= h), 'карточка целиком (вместе с рядом «Войти + QR») помещается даже при высоте 320 px', JSON.stringify([380, 320].map(h => kb[h].foot.bottom)));
     ok(!kb[844].kbd && !kb[560].kbd && kb[480].kbd && !kb[480].tight && kb[380].kbd && kb[380].tight && kb[320].tight, 'классы html.kbd (< 560 px) и html.kbd-tight (< 400 px) включаются по visualViewport', JSON.stringify([844, 560, 480, 380, 320].map(h => [h, kb[h].kbd, kb[h].tight])));
-    ok(kb[480].brand < kb[844].brand && kb[480].pane < kb[844].pane && kb[480].footP < kb[844].footP, 'вертикальные поля .brand-row / .pane / .foot уменьшаются при низком экране', JSON.stringify([[kb[844].brand, kb[480].brand], [kb[844].pane, kb[480].pane], [kb[844].footP, kb[480].footP]]));
+    ok(kb[480].brand < kb[844].brand && kb[480].pane < kb[844].pane && kb[480].footP < kb[844].footP, 'вертикальные поля .brand-row / .pane и зазор между строками формы уменьшаются при низком экране', JSON.stringify([[kb[844].brand, kb[480].brand], [kb[844].pane, kb[480].pane], [kb[844].footP, kb[480].footP]]));
     await page.setViewportSize({ width: 390, height: 844 }); await sleep(800);
     ok(await page.evaluate(() => !document.documentElement.classList.contains('kbd') && !document.documentElement.classList.contains('kbd-tight')), 'клавиатура закрыта (высота вернулась) — классы сняты, отступы прежние');
     await shot(page, 's4-15-keyboard-after.png'); await done();
@@ -923,13 +946,13 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     await page.click('#auditPeriod [data-p="all"]'); await sleep(300);
     /* — устройство вкладок */
     const tabs = await page.evaluate(() => { const box = document.getElementById('auditSections'); return { role: box.getAttribute('role'), t: [...box.querySelectorAll('.au-tab')].map(b => ({ sec: b.dataset.sec, role: b.getAttribute('role'), sel: b.getAttribute('aria-selected'), ti: b.tabIndex, label: b.querySelector('.au-tl').textContent.trim(), title: b.title, ctl: b.getAttribute('aria-controls') })) }; });
-    ok(tabs.role === 'tablist' && tabs.t.map(t => t.sec).join() === SECS.join() && tabs.t.every(t => t.role === 'tab' && t.label.length >= 5 && t.ctl === 'auditTable'), 'над таблицей — tablist из пяти вкладок: «Все события · Пользователи и доступ · Датчики и оборудование · Физика PINN и обучение · Коммутация и система»', JSON.stringify(tabs));
-    ok(tabs.t[0].sel === 'true' && tabs.t.slice(1).every(t => t.sel === 'false') && tabs.t[0].ti === 0 && tabs.t.slice(1).every(t => t.ti === -1), 'выбрана «Все события»; у остальных aria-selected=false и tabindex=-1 (составной виджет по WAI-ARIA)');
+    ok(tabs.role === 'tablist' && tabs.t.map(t => t.sec).join() === SECS.join() && tabs.t.every(t => t.role === 'tab' && t.label.length >= 3 && t.ctl === 'auditTable'), 'над таблицей — tablist из пяти вкладок: «Все события · Пользователи и доступ · Датчики и оборудование · Физика PINN и обучение · Коммутация и система»', JSON.stringify(tabs));
+    ok(tabs.t[0].sel === 'true' && tabs.t.slice(1).every(t => t.sel === 'false') && tabs.t[0].ti === 0 && tabs.t.slice(1).every(t => t.ti === -1), 'выбрана «Все»; у остальных aria-selected=false и tabindex=-1 (составной виджет по WAI-ARIA)');
     ok(tabs.t.slice(1).every(t => t.title.length > 15), 'у четырёх подразделов есть подсказка-описание (title)');
     /* — счётчики = независимый подсчёт по записям журнала */
     const log0 = await rawLog(page), want0 = tally(log0), c0 = await secCounts(page), byId = {}; log0.forEach(e => { byId[e.id] = e; });
     ok(log0.length >= 30 && sameCnt(c0, want0), 'счётчики вкладок = подсчёт, сделанный тестом по записям журнала: ' + JSON.stringify(c0), JSON.stringify({ dom: c0, want: want0 }));
-    ok(c0.users + c0.sensors + c0.pinn + c0.system === c0.all && c0.all === log0.length, 'сумма четырёх подразделов = «Все события» = число записей журнала (' + c0.all + ')');
+    ok(c0.users + c0.sensors + c0.pinn + c0.system === c0.all && c0.all === log0.length, 'сумма четырёх подразделов = «Все» = число записей журнала (' + c0.all + ')');
     ok(await page.evaluate(n => document.getElementById('cAudit').textContent.trim() === String(n), c0.all), 'число в подсказке кнопки «Журнал аудита» на ленте = числу записей');
     /* — каждая вкладка показывает ровно свой подраздел */
     for (const sec of SECS.slice(1)) {
@@ -1023,7 +1046,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     /* — язык и телефон */
     await page.evaluate(() => I18N.set('en')); await sleep(300);
     const en = await page.evaluate(() => ({ tabs: [...document.querySelectorAll('#auditSections .au-tl')].map(x => x.textContent.trim()), tips: [...document.querySelectorAll('#auditSections .au-tab')].map(x => x.title).join(' '), foot: document.getElementById('auditFoot').textContent, opts: [...document.querySelectorAll('#auditType option')].map(o => o.textContent).join(' ') }));
-    ok(en.tabs.join('|') === 'All events|Users & access|Sensors & hardware|PINN physics & training|Switching & system' && !/[А-Яа-яЁё]/.test(en.tips + en.foot + en.opts), 'EN: вкладки «All events · Users & access · Sensors & hardware · PINN physics & training · Switching & system», подсказки, подпись и список типов переведены', JSON.stringify(en).slice(0, 300));
+    ok(en.tabs.join('|') === 'All|Users & access|Sensors & hardware|PINN physics & training|Switching & system' && !/[А-Яа-яЁё]/.test(en.tips + en.foot + en.opts), 'EN: вкладки «All · Users & access · Sensors & hardware · PINN physics & training · Switching & system», подсказки, подпись и список типов переведены', JSON.stringify(en).slice(0, 300));
     await page.evaluate(() => I18N.set('ru')); await sleep(250);
     await page.setViewportSize({ width: 390, height: 844 }); await sleep(500);
     const ph = await page.evaluate(() => { const box = document.getElementById('auditSections'); return { dw: document.documentElement.scrollWidth, iw: innerWidth, ox: getComputedStyle(box).overflowX, scroll: box.scrollWidth > box.clientWidth + 4, first: box.querySelector('.au-tab').getBoundingClientRect().height }; });
@@ -1333,7 +1356,7 @@ async function closeHw(page) { const o = await page.evaluate(() => { const w = d
     await shot(page, 's5-22-tablet.png');
     await page.setViewportSize({ width: 390, height: 844 }); await sleep(500); await page.evaluate(() => document.getElementById('view-pinn').scrollTo(0, 0));
     const m = await ov(); ok(m.dw <= m.iw && m.bad.length === 0, 'телефон 390: горизонтальной прокрутки нет', JSON.stringify(m));
-    const md = await page.evaluate(() => ({ dock: !!document.querySelector('#mdock .md-btn[data-view="pinn"].on'), dockVis: getComputedStyle(document.getElementById('mdock')).display, cols: getComputedStyle(document.getElementById('mdock')).gridTemplateColumns.split(' ').length, btns: document.querySelectorAll('#mdock .md-btn').length }));
+    const md = await page.evaluate(() => ({ dock: !!document.querySelector('#mdock .md-btn[data-view="pinn"].on'), dockVis: getComputedStyle(document.getElementById('mdock')).display, cols: getComputedStyle(document.getElementById('mdock')).gridTemplateColumns.split(' ').length, btns: [...document.querySelectorAll('#mdock .md-btn')].filter(b => getComputedStyle(b).display !== 'none').length }));
     ok(md.dock && md.dockVis !== 'none' && md.btns === md.cols, 'телефон: кнопка «Обучение» нижнего дока подсвечена; все кнопки дока в одной строке (' + md.btns + ' = ' + md.cols + ' колонок)', JSON.stringify(md));
     const tp = await page.evaluate(() => { const rows = [...document.querySelectorAll('#ptBody tr')]; return { n: rows.length, lab: rows[0].querySelector('td[data-c="dt"]').dataset.l, w: rows.map(r => Math.round(r.getBoundingClientRect().width)) }; });
     ok(tp.n === 6 && tp.lab && tp.w.every(w => w <= 390), 'телефон: таблица краш-тестов превращается в карточки с подписями полей и не вылезает за экран', JSON.stringify(tp));

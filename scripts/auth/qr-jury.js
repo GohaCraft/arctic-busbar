@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/auth/qr-jury.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/auth/qr-jury.js
    Выдвижная панель входа по QR / коду: настоящий QR (qr-encoder.js) на #qrCanvas, 6-значный код с окном 30 с и полоской таймера,
    вкладка «С телефона» (6 ячеек, автопереход, вставка), сканер камеры (getUserMedia + BarcodeDetector).
    Зависит от: window.UsersDB (jury.*, qr.*, pin.*), window.QREncoder.
@@ -17,12 +17,14 @@
      боевой режим: всегда 6 ячеек личного PIN (витрины жюри в DOM нет).
    • Камера: пустое чёрное окно не открывается. Нет безопасного контекста / getUserMedia / BarcodeDetector → подсказка сразу (штатная камера телефона или 6 цифр);
      при наличии BarcodeDetector — «Выбрать фото QR из галереи» (ImageBitmap, затем HTMLImageElement).
-   События (window): abai:session-ok {user, token, kind:'personal'|'jury', via:'code'|'scan'|'link'|'test'}, abai:jury-fail {via}. */
+   ЭТАП 6: токены и коды проверяет сервер (запросы асинхронные): submit / consumeUrlAuth возвращают Promise, повторная отправка во время запроса игнорируется. Панель собирается после того,
+   как net.js определил режим (abai:auth-ready): «демо» = UsersDB.DEMO — в серверном режиме это И настройка клиента (DEMO_MODE), И сервера (config.json: demo).
+   События (window): abai:session-ok {user, token, kind:'personal'|'jury', via:'code'|'scan'|'link'|'test'}, abai:jury-fail {via}; слушает abai:auth-ready, abai:auth-close. */
 (function (g) {
 'use strict';
 const $ = id => document.getElementById(id), qa = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
 const DB = () => g.UsersDB, T = (k, p) => (g.I18N ? g.I18N.t(k, p) : k);
-const DEMO = !!(g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true);
+let DEMO = false;                                                                                  // UsersDB.DEMO; известно после abai:auth-ready
 const emit = (name, detail) => g.dispatchEvent(new CustomEvent(name, { detail }));
 /* ЭТАП 4: «телефон» = узкий экран или сенсорный указатель. Там панель — компактная нижняя стеклянная шторка: сразу 6 ячеек PIN + кнопка сканера, без вкладок.
    На ПК в DEMO_MODE — QR жюри, 6-значный код с таймером, «Тестовый вход в режим Жюри» и компактный переключатель «Ввести код вручную». В боевом режиме — всегда 6 ячеек личного PIN. */
@@ -75,7 +77,7 @@ function drawQR(cv, qr, opt) {
 }
 
 /* ---------- состояние панели ---------- */
-const S = { win: -1, code: '', url: '', qr: null, open: false, cam: null, tab: DEMO ? 'pc' : 'phone' };
+const S = { win: -1, code: '', url: '', qr: null, open: false, cam: null, tab: 'phone', busy: false, ready: false };
 const visible = el => !!(el && el.offsetParent !== null);
 function msg(kind, text) { const m = $('qrMsg'); if (!m) return; m.textContent = text; m.className = 'msg ' + kind; m.hidden = !text; }
 
@@ -84,7 +86,7 @@ function refresh(force) {
   const w = db.jury.win();
   if (w !== S.win || force) { S.win = w; S.code = db.jury.code(); S.url = db.jury.link(); S.qr = null; }
   const targets = qa('[data-qr]').filter(visible);
-  if (targets.length && !S.qr) { try { S.qr = encodeBest(S.url); } catch (e) { msg('err', e.message); } }
+  if (targets.length && !S.qr && S.url) { try { S.qr = encodeBest(S.url); } catch (e) { msg('err', e.message); } }                 // ссылки ещё нет (сервер не ответил) — QR не рисуем
   targets.forEach(cv => { const key = S.url + '|' + cv.clientWidth + '|' + (g.devicePixelRatio || 1); if (cv.dataset.key !== key && S.qr) { drawQR(cv, S.qr); cv.dataset.key = key; } });
   qa('[data-code]').forEach(bx => qa('b', bx).forEach((b, i) => {
     if (b.textContent !== S.code[i]) { b.textContent = S.code[i]; b.classList.remove('flip'); void b.offsetWidth; b.classList.add('flip'); }
@@ -137,17 +139,19 @@ function finish(res, via) {
     msg('ok', T('auth.msg.ok', { who })); refresh(false); clearCells(false);
     emit('abai:session-ok', { user: res.user, token: res.token, kind: res.kind, via }); return true;
   }
-  if (res && res.reason === 'LOCKED') {
-    msg('err', T('auth.err.locked', { s: Math.max(1, Math.ceil(res.retryMs / 1000)) })); clearCells(false); emit('abai:jury-fail', { via, reason: 'LOCKED' }); return false;
+  if (res && (res.reason === 'LOCKED' || res.reason === 'RATE')) {
+    msg('err', T('auth.err.locked', { s: Math.max(1, Math.ceil((res.retryMs || 1000) / 1000)) })); clearCells(false); emit('abai:jury-fail', { via, reason: 'LOCKED' }); return false;
   }
+  if (res && res.reason === 'NETWORK') { msg('err', T('auth.err.net')); clearCells(false); emit('abai:jury-fail', { via, reason: 'NETWORK' }); return false; }
   return bad(via, res && res.reason);
 }
-function submit(input, via) {                                                                       // 6 цифр → PIN; иначе ссылка / токен
+async function submit(input, via) {                                                                 // 6 цифр → PIN; иначе ссылка / токен
   const db = DB(), p = parseLink(input);
   if (!p) return bad(via);
   if (p.legacy) return bad(via, 'LEGACY');
-  if (p.code) return finish(db.pin.redeem(p.code), via);
-  return finish(db.qr.redeem(p.link), via);
+  if (S.busy) return false; S.busy = true;
+  let res; try { res = p.code ? await db.pin.redeem(p.code) : await db.qr.redeem(p.link); } catch (e) { res = { ok: false, reason: 'ERROR' }; } finally { S.busy = false; }
+  return finish(res, via);
 }
 
 /* ---------- ввод кода (вкладка «С телефона») ---------- */
@@ -238,6 +242,7 @@ async function pickPhoto(file) {
 
 /* ---------- инициализация ---------- */
 function init() {
+  if (S.ready) return; S.ready = true; DEMO = !!(DB() && DB().DEMO); S.tab = DEMO ? 'pc' : 'phone';
   const qb = $('qrBtn'), dc = $('drawerClose');
   if (qb) qb.addEventListener('click', () => toggle());
   if (dc) dc.addEventListener('click', () => toggle(false));
@@ -247,7 +252,10 @@ function init() {
   }
   qa('#drawer .tabs button').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   initCells();
-  const tj = $('qrJury'); if (tj) tj.addEventListener('click', () => { const r = DB().jury.login(); if (r.ok) { msg('ok', T('auth.msg.test')); emit('abai:session-ok', { user: r.user, token: r.token, kind: 'jury', via: 'test' }); } });
+  const tj = $('qrJury'); if (tj) tj.addEventListener('click', async () => {
+    if (S.busy) return; S.busy = true; let r; try { r = await DB().jury.login(); } catch (e) { r = { ok: false, reason: 'ERROR' }; } finally { S.busy = false; }
+    if (r.ok) { msg('ok', T('auth.msg.test')); emit('abai:session-ok', { user: r.user, token: r.token, kind: 'jury', via: 'test' }); } else if (r.reason === 'NETWORK') msg('err', T('auth.err.net'));
+  });
   const cb = $('camBtn'); if (cb) cb.addEventListener('click', openCam);
   const cc = $('camClose'); if (cc) cc.addEventListener('click', closeCam);
   const gb = $('galBtn'), gf = $('galFile');                                                         // «Выбрать фото QR из галереи» — только там, где есть BarcodeDetector
@@ -269,14 +277,14 @@ function init() {
 }
 /* Вход по ссылке: <адрес>#abai-qr=<токен>. Токен читается и СРАЗУ стирается из адресной строки.
    → null (ссылки нет) | {ok:true, user, token, kind, via:'link'} | {bad:true, reason, via:'link'} */
-function consumeUrlAuth() {
+async function consumeUrlAuth() {
   try {
     const db = DB(), loc = g.location, sp = new URLSearchParams(loc.search), legacy = sp.has('qr_auth') || sp.has('code') || sp.has('uid');
     const hash = loc.hash || '', hasTok = hash.indexOf(db.qr.KEY + '=') >= 0;
     if (!hasTok && !legacy) return null;
     ['qr_auth', 'code', 'uid'].forEach(k => sp.delete(k)); const q = sp.toString();
     try { g.history.replaceState(null, '', loc.pathname + (q ? '?' + q : '')); } catch (e) { /* file:// */ }
-    if (hasTok) { const r = db.qr.redeem(hash); return r.ok ? { ok: true, user: r.user, token: r.token, kind: r.kind, via: 'link' } : { bad: true, reason: r.reason, via: 'link' }; }
+    if (hasTok) { const r = await db.qr.redeem(hash); return r.ok ? { ok: true, user: r.user, token: r.token, kind: r.kind, via: 'link' } : { bad: true, reason: r.reason, via: 'link' }; }
     return { bad: true, reason: 'LEGACY', via: 'link' };
   } catch (e) { return null; }
 }
@@ -284,5 +292,6 @@ function consumeUrlAuth() {
 g.QRJury = { init, toggle, setTab, refresh, encodeBest, drawQR, codeFrom, parseLink, submit, consumeUrlAuth, closeCam, pickPhoto,
   scanner: () => ({ secure: g.isSecureContext !== false, camera: camOk(), detector: hasDet(), mobile: mobile() }),
   isOpen: () => S.open, state: () => ({ code: S.code, url: S.url, version: S.qr && S.qr.version, ecc: S.qr && S.qr.ecc, tab: S.tab }) };
-document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', init) : init();
+g.addEventListener('abai:auth-ready', init);                                                         // режим (сервер / локально) известен: можно собирать панель
+g.addEventListener('abai:auth-close', () => toggle(false));
 })(window);

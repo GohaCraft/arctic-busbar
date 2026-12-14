@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/core/users-db.js  («мок-сервер» учётных записей и авторизации, БЕЗ UI)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/core/users-db.js  («мок-сервер» учётных записей и авторизации, БЕЗ UI)
 
    ЭТАП 3 — ZERO TRUST. Этот файл имитирует то, что в Phase 2 станет бэкендом FastAPI. Правило: UI ничему не доверяет,
    любое привилегированное действие предъявляет «серверу» подписанный токен сессии (Bearer), а «сервер» проверяет подпись и права.
@@ -56,7 +56,7 @@ const SIGN_KEY = 'abai.mock.hs256/2026-11/NOT-A-SECRET/real-key-lives-on-the-ser
 const K = { last: 'abai.pwd_last', req: 'abai.pwd_requests', dev: 'abai.jury_devices', jti: 'abai.used_jti' };       // localStorage: ничего, что давало бы права
 const DBK = Object.freeze({ rbac: 'abai.db.rbac', tmp: 'abai.db.tmp', plain: 'abai.db.tmp_plain' });                 // localStorage: запечатанная «серверная БД» (этап 4)
 const SK = { fail: 'abai.s.fail' };                                                                                  // sessionStorage: запечатанный счётчик неудачных попыток (на вкладку)
-const SESSION_KEYS = Object.freeze(['abai.s.tok', 'abai.s.fail', 'abai.s.hwlast']);                                   // единственное, что стирает wipeSession()
+const SESSION_KEYS = Object.freeze(['abai.s.tok', 'abai.s.sub', 'abai.s.fail', 'abai.s.hwlast']);                      // единственное, что стирает wipeSession() (abai.s.sub — подсказка net.js «чей профиль рисовать», серверный режим)
 const LEGACY_SESSION_KEYS = ['abai.s.rbac', 'abai.s.tmp'];                                                            // этап 3: права и хеши в sessionStorage — теперь не используются
 
 const PERMS = Object.freeze(['CAN_SWITCH_RELAY', 'CAN_EDIT_PINN', 'CAN_ROLLBACK_LOGS', 'CAN_MANAGE_PLUGINS']);

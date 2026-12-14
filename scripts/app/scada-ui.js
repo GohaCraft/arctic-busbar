@@ -1,13 +1,15 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/scada-ui.js  (рабочие виды #app: датчики, инспектор, калибровка, аудит, плагины)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/scada-ui.js  (рабочие виды #app: датчики, инспектор, калибровка, аудит, плагины)
    • Матрица датчиков: 4 живые карточки (значения плавно «скользят», спарклайн 60 FPS с градиентной заливкой и пунктирной уставкой, статусы, формулы PINN, «Калибровка уставки»).
    • Инспектор: выезжающий лист справа (клик по карточке датчика или узлу графа) — живые параметры, формулы, управление с проверкой RBAC.
    • Журнал аудита: фильтры период / сотрудник / тип, сортировка колонок, «Откатить (Rollback)», .CSV. Все события симулятора и действия пользователей пишутся в журнал.
    • Плагины: переключатели, JSON-параметры ⚙; окно «Добавить плагин» (папка / код) — plugin-ui.js; кнопки правки скрыты без CAN_MANAGE_PLUGINS.
+     ЭТАП 6 (Б16): в строке плагина — состояние его эффекта (PluginEffects.pill) и «Проверить голос»; кнопки «Экспорт .XLSX» / «PDF / печать» в журнале и «Паспорт узла» в инспекторе
+     видны только при включённых плагинах EXPORT-XLSX-PDF / NANOCAD-PASSPORT (сама выгрузка — scripts/app/plugin-effects.js; включение общее для всех устройств).
    • Верхняя панель: метрики, аварийная плашка, меню «Испытания стенда» (только DEMO_MODE).
    ЭТАП 3: права читаются ТОЛЬКО из Store.session (иммутабельная сессия), не из localStorage и не из UsersDB; привилегированные вызовы UsersDB несут Bearer-токен сессии.
    Состояние источника данных (PINN.state().source / have): 'none' → OFFLINE и «—», 'hw' → только реально пришедшие величины, 'sim' → демо.
    Зависимости (загружаются раньше): Store, UsersDB, I18N, PINN, AuthApp. Окна/тосты/переключение видов — AppShell (вызывается во время работы).
-   API: window.ScadaUI = { init, setView, renderGrid, renderAudit, renderPlugins, inspect, closeInspector, inspectorTarget, openCalibration, openPluginEditor, auditFilter, evText, whoName, tok, can, stats } */
+   API: window.ScadaUI = { init, setView, renderGrid, renderAudit, renderPlugins, inspect, closeInspector, inspectorTarget, openCalibration, openPluginEditor, auditFilter, evText, whoName, tok, can, stats, passport } */
 (function (g) {
 'use strict';
 const D = document, $ = id => D.getElementById(id), qa = (s, r) => Array.prototype.slice.call((r || D).querySelectorAll(s));
@@ -17,7 +19,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const ico = (n, c) => '<svg class="ico' + (c ? ' ' + c : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
 const me = () => ST().session.user;
 const can = perm => ST().session.has(perm);                                      // ЭТАП 3: право = подписанный токен в замороженной сессии (не localStorage, не UsersDB)
-const toast = (k, a, b) => { if (g.AppShell && g.AppShell.toast) g.AppShell.toast(k, a, b); };
+const toast = (k, a, b, topic) => { if (g.AppShell && g.AppShell.toast) g.AppShell.toast(k, a, b, topic); };   /* topic 'state' — уведомление о состоянии узла: экран «Живой стенд» показывает его баннером, дубль не нужен */
 const setT = (el, s) => { if (el && el.textContent !== s) el.textContent = s; };
 const whoName = e => (e.role === 'jury' ? T('name.jury') : e.user);
 const SRC_S = { IN1: 'ok', IN2: 'warn', LTO: 'err', DGU: 'err' };
@@ -44,6 +46,8 @@ const SENS = [
     flag: S => (S.ltoState === 'discharge' ? ['warn', T('sc.flag.dis')] : S.status['LTO-BAT-BUF'] === 'err' ? ['err', 'U < U_min'] : null) }
 ];
 const SBY = {}; SENS.forEach(s => { SBY[s.id] = s; });
+const HINT_OF = { 'MLX90614-IR-01': 'ir', s_ir: 'ir', 'INA219-CUR-01': 'ina', s_cur: 'ina', 'MPU6050-VIB-01': 'mpu', s_vib: 'mpu', 'LTO-BAT-BUF': 'lto', lto: 'lto', ats: 'ats', dgu: 'dgu', core: 'kirch', joint: 'rper' };   // узел/датчик → ключ подсказки «?» (словарь h.*, «переводчик с энергетического на человеческий»)
+const PL_HINT = { 'IEC61850-RX-TAP': 'rx', 'PINN-KIRCHHOFF-GUARD': 'kirch', 'ATS-AUTO-TRANSFER': 'ats', 'LTO-DGU-STARTER': 'dgu' };
 const THR_OF = {}; Object.keys(ST().THR).forEach(k => { THR_OF[ST().THR[k].sensor] = k; });
 let cards = [], gridFilter = { tag: 'all', q: '' };
 
@@ -213,7 +217,7 @@ function inspect(target) {
   const S = PN().state(), sid = def.sensor || (t.kind === 'sensor' ? t.id : null);
   insp = { t, def, sid, o: { first: true, ser: sid ? SBY[sid].ser : '', ms: sid ? SBY[sid].ms : 1, raw: sid && SBY[sid].raw }, rows: [] };
   const body = $('inspBody');
-  body.innerHTML = '<div class="in-id"><b>' + esc(def.t.indexOf('node.') === 0 ? T(def.t) : def.t) + '</b><span>' + esc(T(def.d)) + '</span><div class="in-row" id="inPills"></div></div>' +
+  body.innerHTML = '<div class="in-id"><div class="in-t"><b' + (HINT_OF[t.id] ? ' data-hint="' + HINT_OF[t.id] + '"' : '') + '>' + esc(def.t.indexOf('node.') === 0 ? T(def.t) : def.t) + '</b></div><span>' + esc(T(def.d)) + '</span><div class="in-row" id="inPills"></div></div>' +
     '<div class="in-sec"><h4 data-i18n="insp.live"></h4><div class="in-kv" id="inKv">' + def.kv.map(r => '<div><span data-i18n="' + r[0] + '"></span><b></b></div>').join('') + '</div></div>' +
     (sid ? '<div class="in-sec"><div class="sc-spark" id="inSpark" style="height:96px"><canvas aria-hidden="true"></canvas></div></div>' : '') +
     (def.fx ? '<div class="in-sec"><h4 data-i18n="insp.phys"></h4><div class="in-fx">' + def.fx.map(f => '<span>' + esc(f) + '</span>').join('') + '</div></div>' : '') +
@@ -230,14 +234,22 @@ function renderActs() {
     if (a[3] && !a[3](S)) return; const ok = !a[2] || can(a[2]); if (!ok && notes.indexOf(a[2]) < 0) notes.push(a[2]);
     html += '<button type="button" class="btn' + (a[0] === 'transfer' || a[0] === 'dgu.start' ? ' btn-pri' : '') + '" data-act="' + a[0] + '"' + (ok ? '' : ' disabled') + '>' + ico(a[0].indexOf('calib') === 0 ? 'sliders' : a[0] === 'ack' ? 'check' : a[0].indexOf('dgu') === 0 ? 'power' : 'reset') + '<span data-i18n="' + a[1] + '"></span></button>';
   });
+  (g.PluginEffects ? g.PluginEffects.passportActs() : []).forEach(a => { html += '<button type="button" class="btn" data-act="' + a[0] + '">' + ico('download') + '<span data-i18n="' + a[1] + '"></span></button>'; });
   box.innerHTML = html; I18N_apply(box); $('inCtl').hidden = !html;
   setT($('inNote'), notes.length ? T('perm.denied', { perm: notes[0] }) : '');
+}
+/* строка инспектора «нет данных»: источник отключён или датчик этой величины не присылает */
+const kvOff = (r, S) => !KEEP_OFFLINE[r[0]] && (S.source === 'none' || (HAVE_OF[r[0]] && S.have[HAVE_OF[r[0]]] === false));
+/* снимок открытого инспектора для выгрузки паспорта (plugin-effects.js): подписи и значения ровно такие, как на экране, недоступные величины — «—» */
+function passport() {
+  if (!insp) return null; const S = PN().state(), d = insp.def;
+  return { id: insp.t.id, kind: insp.t.kind, title: d.t.indexOf('node.') === 0 ? T(d.t) : d.t, desc: T(d.d), rows: d.kv.map(r => [T(r[0]), kvOff(r, S) ? '—' : String(r[1](S))]), fx: (d.fx || []).slice() };
 }
 function updateInspector(S, force) {
   if (!insp) return; const d = insp.def;
   d.kv.forEach((r, i) => {
     const b = insp.rows[i]; if (!b) return;
-    if (!KEEP_OFFLINE[r[0]] && (S.source === 'none' || (HAVE_OF[r[0]] && S.have[HAVE_OF[r[0]]] === false))) { setT(b, '—'); if (b.dataset.c !== 'off') { b.dataset.c = 'off'; b.className = 'off'; } return; }
+    if (kvOff(r, S)) { setT(b, '—'); if (b.dataset.c !== 'off') { b.dataset.c = 'off'; b.className = 'off'; } return; }
     setT(b, r[1](S)); const c = r[2] ? r[2](S) : ''; if (b.dataset.c !== c) { b.dataset.c = c; b.className = c || ''; }
   });
   const pills = $('inPills'); if (pills) {
@@ -251,9 +263,14 @@ function closeInspector() {
   const el = $('insp'); if (!el) return; el.classList.remove('open'); el.setAttribute('aria-hidden', 'true'); insp = null;
   qa('.sc[data-sel="1"]').forEach(c => { c.dataset.sel = '0'; }); if (g.ObsidianGraph) g.ObsidianGraph.select(null);
 }
+async function passportExport(kind) {                                                                           // паспорт выбранного узла: .xlsx (EXPORT-XLSX-PDF) или файл для nanoCAD (NANOCAD-PASSPORT)
+  const r = await g.PluginEffects.passport(kind, passport());
+  if (r.ok) toast('ok', T('px.done'), r.name); else toast('err', T('px.fail'), T('px.fail.' + r.reason));
+}
 function inspAction(a) {
   const S = PN().state();
   if (a.indexOf('calib:') === 0) return openCalibration(a.slice(6));
+  if (a.indexOf('pass:') === 0) return passportExport(a.slice(5));
   const need = { transfer: 'CAN_SWITCH_RELAY', return: 'CAN_SWITCH_RELAY', 'dgu.start': 'CAN_SWITCH_RELAY', 'dgu.stop': 'CAN_SWITCH_RELAY', ack: 'CAN_SWITCH_RELAY' }[a];
   if (need && !can(need)) return toast('err', T('perm.t'), T('perm.denied', { perm: need }));
   if (a === 'ack') ackAlarm();
@@ -288,15 +305,8 @@ function applyCalibration(ev) {
 
 /* ======================= ЖУРНАЛ АУДИТА ======================= */
 const AU = { period: '30d', from: NaN, to: NaN, user: '', type: '', sec: 'all', sort: 'ts', dir: -1, limit: 250 };      // ЭТАП 5: sec — подраздел журнала (all | users | sensors | pinn | system)
-const TOKS = /\b(IN1|IN2|ATS|DGU|LTO|SUBSTATION)\b/g;
-function tok(s) {
-  s = String(s == null ? '' : s); if (!s) return '';
-  if (g.I18N.has('st.' + s)) return T('st.' + s);
-  if (g.I18N.has('via.' + s)) return T('via.' + s);
-  return s.replace(TOKS, m => T('nt.' + m));
-}
-function evText(e) { const p = Object.assign({}, e.p); if (e.k === 'ev.demo') p.name = T('demo.' + (e.p.name || 'reset')); else if (e.k === 'ev.alarm.ack' && e.p.kind) p.kind = T('al.' + e.p.kind + '.t'); return T(e.k, p); }
-const sev = e => (/^ev\.(alarm\.(heat|false|blackout)|blackout)$/.test(e.k) ? 'err' : e.cat === 'CRASH_TEST' ? (e.nw === 'PASS' ? 'ok' : 'err') : /^ev\.(ats|dgu|spoof|alarm|plugin\.(alarm|error)|hw\.off)/.test(e.k) || e.cat === 'ROLLBACK' ? 'warn' : e.cat === 'THRESHOLD' || e.cat === 'RBAC' || e.cat === 'SENSOR' || e.cat === 'PINN_TRAIN' ? 'acc' : '');
+const tok = v => ST().audit.tok(v), evText = e => ST().audit.text(e);                                           // тексты записи «как на экране» — общие с выгрузками (.csv / .xlsx / печать): Store.audit
+const sev = e => (/^ev\.(alarm\.(heat|false|blackout)|blackout)$/.test(e.k) ? 'err' : e.cat === 'CRASH_TEST' ? (e.nw === 'PASS' ? 'ok' : 'err') : /^ev\.(ats|dgu|spoof|ekf\.on|alarm|plugin\.(alarm|error)|hw\.off)/.test(e.k) || e.cat === 'ROLLBACK' ? 'warn' : e.cat === 'THRESHOLD' || e.cat === 'RBAC' || e.cat === 'SENSOR' || e.cat === 'PINN_TRAIN' ? 'acc' : '');
 /* записи за выбранный период, сотрудника и тип события — БЕЗ фильтра по подразделу: по этому набору считаются счётчики подразделов (их сумма = «Все») */
 function auditBase() {
   const now = Date.now(); let L = ST().audit.list().slice();
@@ -315,8 +325,8 @@ function auditRows() {
 }
 function auditRow(e) {
   const rb = e.undo && !e.rb, okp = can('CAN_ROLLBACK_LOGS'), chg = e.old && e.nw ? esc(tok(e.old)) + '<i>→</i>' + esc(tok(e.nw)) : (e.nw || e.old) ? esc(tok(e.nw || e.old)) : '—', s = sev(e);
-  const act = e.rb ? '<span class="pill pill-warn">' + esc(T('a.rolled')) + '</span>' : rb ? '<button type="button" class="btn btn-sm" data-rb="' + e.id + '"' + (okp ? '' : ' disabled title="' + esc(T('perm.denied', { perm: 'CAN_ROLLBACK_LOGS' })) + '"') + '>' + ico('undo') + '<span>' + esc(T('a.rb')) + '</span></button>' : '';
-  return '<tr data-id="' + e.id + '"' + (e.rb ? ' class="rb"' : '') + '><td class="au-tx" data-c="tx">' + e.id + '</td><td class="au-ts" data-c="ts">' + ST().fmtDT(e.ts) + '</td>' +
+  const act = e.rb ? '<span class="pill pill-warn">' + esc(T('a.rolled')) + '</span>' : rb ? '<button type="button" class="btn btn-sm" data-rb="' + esc(e.id) + '"' + (okp ? '' : ' disabled title="' + esc(T('perm.denied', { perm: 'CAN_ROLLBACK_LOGS' })) + '"') + '>' + ico('undo') + '<span>' + esc(T('a.rb')) + '</span></button>' : '';
+  return '<tr data-id="' + esc(e.id) + '"' + (e.rb ? ' class="rb"' : '') + '><td class="au-tx" data-c="tx">' + esc(e.id) + '</td><td class="au-ts" data-c="ts">' + esc(ST().fmtDT(e.ts)) + '</td>' +
     '<td data-c="who"><div class="au-who"><b>' + esc(whoName(e)) + '</b><span>' + esc(T('role.' + e.role)) + '</span></div></td>' +
     '<td data-c="cat"><span class="pill au-cat' + (s ? ' pill-' + s : '') + '">' + esc(T('cat.' + e.cat)) + '</span></td>' +
     '<td data-c="ev"><div class="au-ev"><b>' + esc(evText(e)) + '</b><span>' + esc(tok(e.node)) + '</span></div></td><td class="au-chg" data-c="chg">' + chg + '</td><td class="au-act" data-c="act">' + act + '</td></tr>';
@@ -336,6 +346,7 @@ function syncTypeOptions() {
   const sel = $('auditType'); if (!sel) return; const SEC = ST().audit.SECTIONS, list = AU.sec === 'all' ? null : SEC[AU.sec] || [];
   Array.from(sel.options).forEach(o => { const hide = !!(o.value && list && list.indexOf(o.value) < 0); o.hidden = hide; o.disabled = hide; });
   if (AU.type && list && list.indexOf(AU.type) < 0) AU.type = ''; sel.value = AU.type;
+  if (g.UISelect) g.UISelect.sync(sel);                                                                          // кнопка списка показывает значение, выставленное кодом
 }
 function renderAudit() {
   const body = $('auditBody'); if (!body) return;
@@ -345,11 +356,17 @@ function renderAudit() {
   const f = $('auditFoot'); f.textContent = AU.sec === 'all' ? T('a.foot', { n: Math.min(L.length, AU.limit), m: L.length, all }) : T('a.foot.sec', { n: Math.min(L.length, AU.limit), m: L.length, all, sec: T('a.sec.' + AU.sec) }); setT($('cAudit'), String(all));
   qa('#auditTable th[data-sort]').forEach(th => { const on = th.dataset.sort === AU.sort; if (on) th.dataset.dir = AU.dir; else delete th.dataset.dir; const a = th.querySelector('.arr'); if (a) a.textContent = on && AU.dir > 0 ? '↑' : '↓'; });
   qa('#auditPeriod button').forEach(b => b.classList.toggle('on', b.dataset.p === AU.period)); $('auditRange').classList.toggle('on', AU.period === 'custom');
+  const ex = g.PluginEffects ? g.PluginEffects.exportOpts() : {}, bx = $('auditXlsx'), bp = $('auditPdf');           // кнопки .XLSX и PDF есть, только пока включён плагин EXPORT-XLSX-PDF (общий для всех устройств)
+  if (bx) bx.hidden = !ex.xlsx; if (bp) bp.hidden = !ex.pdf;
 }
+/* список «Сотрудник»: все учётные записи + авторы записей журнала, которых в справочнике нет (например, PINN-Core). Не перерисовывается, если состав не изменился */
 function fillAuditUsers() {
   const sel = $('auditUser'); if (!sel) return; const cur = AU.user, seen = {}, opts = [['', T('a.allUsers')]];
   DB().list().forEach(u => { seen[u.id] = 1; opts.push([u.id, fio(u)]); }); ST().audit.list().forEach(e => { if (!seen[e.userId]) { seen[e.userId] = 1; opts.push([e.userId, whoName(e)]); } });
-  sel.innerHTML = opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join(''); sel.value = cur;
+  const sig = opts.map(o => o[0] + '\u0002' + o[1]).join('\u0003');
+  if (sel.dataset.sig !== sig) { sel.dataset.sig = sig; sel.innerHTML = opts.map(o => '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join(''); }
+  if (cur && !seen[cur]) AU.user = '';                                                                          // выбранного сотрудника больше нет в справочнике — фильтр сбрасывается
+  sel.value = AU.user; if (g.UISelect) g.UISelect.sync(sel);
 }
 function fio(u) { return u.role === 'jury' ? T('name.jury') : u.fio; }
 function auditFilter(o) {
@@ -374,10 +391,10 @@ function registerUndo() {
 
 /* ======================= ПЛАГИНЫ ======================= */
 function plugRow(p) {
-  const err = PN().pluginErrors()[p.id], lang = p.lang === 'py' ? 'Python' : 'JavaScript', edit = can('CAN_MANAGE_PLUGINS');
-  return '<div class="pl-row" data-on="' + (p.on ? 1 : 0) + '" data-id="' + esc(p.id) + '"><div class="pl-main"><b>' + esc(p.id) + '</b><span>' + esc(p.builtin ? T('pd.' + p.id) : T('p.custom.d', { lang })) + '</span>' +
-    '<div class="pl-meta"><span class="pill">' + esc(T(p.cat)) + '</span><span class="pill">v' + esc(p.ver) + '</span><span class="pill">' + p.lat + ' ' + esc(T('u.ms')) + '</span>' + (p.builtin ? '' : '<span class="pill pill-acc">' + (p.lang === 'py' ? 'PY' : 'JS') + '</span>') + (!p.builtin && p.lang === 'py' ? '<span class="pill">' + esc(T('p.py.wait')) + '</span>' : '') + (err ? '<span class="pill pill-err">' + esc(err) + '</span>' : '') + '</div></div>' +
-    '<div class="pl-ctl">' + (edit ? '<button type="button" class="btn btn-ghost btn-sm btn-ic" data-pl-cfg="' + esc(p.id) + '" aria-label="' + esc(T('p.cfg')) + '" title="' + esc(T('p.cfg')) + '">' + ico('gear') + '</button>' : '') +
+  const err = PN().pluginErrors()[p.id], lang = p.lang === 'py' ? 'Python' : 'JavaScript', edit = can('CAN_MANAGE_PLUGINS'), st = g.PluginEffects ? g.PluginEffects.pill(p) : null;     // st — состояние эффекта плагина (что он сейчас делает)
+  return '<div class="pl-row" data-on="' + (p.on ? 1 : 0) + '" data-id="' + esc(p.id) + '"><div class="pl-main"><div class="pl-t"><b' + (PL_HINT[p.id] ? ' data-hint="' + PL_HINT[p.id] + '"' : '') + '>' + esc(p.id) + '</b></div><span>' + esc(p.builtin ? T('pd.' + p.id) : T('p.custom.d', { lang })) + '</span>' +
+    '<div class="pl-meta"><span class="pill">' + esc(T(p.cat)) + '</span><span class="pill">v' + esc(p.ver) + '</span><span class="pill">' + esc(p.lat) + ' ' + esc(T('u.ms')) + '</span>' + (p.builtin ? '' : '<span class="pill pill-acc">' + (p.lang === 'py' ? 'PY' : 'JS') + '</span>') + (!p.builtin && p.lang === 'py' ? '<span class="pill">' + esc(T('p.py.wait')) + '</span>' : '') + (err ? '<span class="pill pill-err">' + esc(err) + '</span>' : '') + (st ? '<span class="pill pill-' + st.c + '">' + esc(st.t) + '</span>' : '') + '</div></div>' +
+    '<div class="pl-ctl">' + (p.id === 'VOICE-ALARM-TTS' && p.on ? '<button type="button" class="btn btn-ghost btn-sm" data-pl-voice="1">' + ico('pulse') + '<span>' + esc(T('px.voice.test')) + '</span></button>' : '') + (edit ? '<button type="button" class="btn btn-ghost btn-sm btn-ic" data-pl-cfg="' + esc(p.id) + '" aria-label="' + esc(T('p.cfg')) + '" title="' + esc(T('p.cfg')) + '">' + ico('gear') + '</button>' : '') +
     (p.builtin || !edit ? '' : '<button type="button" class="btn btn-ghost btn-sm btn-ic" data-pl-del="' + esc(p.id) + '" aria-label="' + esc(T('p.del')) + '" title="' + esc(T('p.del')) + '">' + ico('x') + '</button>') +
     '<label class="sw"><input type="checkbox" data-pl-on="' + esc(p.id) + '"' + (p.on ? ' checked' : '') + (edit ? '' : ' disabled') + ' aria-label="' + esc(p.id) + '"><i></i></label></div></div>';
 }
@@ -394,6 +411,9 @@ function togglePlugin(id, on, input) {
   ST().log({ cat: 'PLUGIN', k: on ? 'ev.plugin.on' : 'ev.plugin.off', p: { id }, node: id, old: r.old ? 'ON' : 'OFF', nw: on ? 'ON' : 'OFF', undo: { kind: 'plugin', data: { id, on: r.old } } });
   const row = input.closest('.pl-row'); if (row) row.dataset.on = on ? '1' : '0'; setT($('plCount'), T('p.count', { n: ST().plugins.list().length, a: ST().plugins.list().filter(p => p.on).length }));
 }
+function voiceTest() {                                                                                           // «Проверить голос»: фраза произносится теми же правилами, что и настоящая тревога (язык, скорость, роль)
+  const r = g.PluginEffects.voice.speak('test'); if (r.ok) toast('ok', T('px.voice.t'), r.text); else toast('warn', T('px.voice.t'), T('px.voice.no.' + r.reason));
+}
 function deletePlugin(id) {
   if (!can('CAN_MANAGE_PLUGINS')) return toast('err', T('perm.t'), T('perm.denied', { perm: 'CAN_MANAGE_PLUGINS' }));
   if (ST().plugins.remove(id)) { ST().log({ cat: 'PLUGIN', k: 'ev.plugin.remove', p: { id }, node: id, old: 'ON', nw: '' }); toast('ok', T('p.removed'), id); renderPlugins(); }
@@ -405,7 +425,15 @@ function deletePlugin(id) {
 function bridge() {
   const on = (n, f) => g.addEventListener(n, e => f(e.detail || {}));
   const L = e => ST().log(e), S = () => PN().state();
-  const lg = (d, e) => { if (d.remote) return; if (d.by && !e.sys) e = Object.assign({ userObj: d.by }, e); L(e); };      // журнал: только ведущая вкладка, автор — по токену команды
+  /* «Шторм» событий: сбойный датчик (напряжение 0 ↔ 220 В каждый такт, дребезг связи) порождал бы запись на каждое переключение. Системные записи одного узла и вида
+     пропускаются не чаще 5 в минуту, остальное сворачивается в ОДНУ сводную запись «повторы свёрнуты: N» (scripts/core/storm-gate.js). Действия людей не ограничиваются. */
+  const gate = g.StormGate.create({ win: 60000, max: 5 });
+  const lg = (d, e) => {                                                                                              // журнал: только ведущая вкладка; автор — по токену команды (на сервере — по номеру команды)
+    if (d.remote) return;
+    if (e.sys && !gate.pass(e.k + '|' + (e.node || ''), (key, n) => L({ sys: true, cat: e.cat, k: 'ev.storm', p: { n }, node: e.node || '', old: '', nw: '×' + n }))) return;
+    if (d.by && !e.sys) e = Object.assign({ userObj: d.by, cmd: d.by.cmd || '' }, e);
+    L(e);
+  };
   const refreshCtl = () => { if (insp) { renderActs(); updateInspector(S(), true); } };                              // кнопки инспектора следуют за состоянием подстанции без ожидания такта
   on('abai:auth', d => {
     if (d.type === 'login') { if (!d.restored) L({ cat: 'AUTH', k: 'ev.login', node: '', old: '', nw: d.via || 'password', userObj: d.user }); }   // восстановление после F5 — не новый вход
@@ -416,9 +444,9 @@ function bridge() {
   on('abai:pwdused', d => { const r = d.request; L({ cat: 'PWD_RESET', k: 'ev.pwd.used', p: { id: r.id }, node: r.id, old: 'APPROVED', nw: 'USED', userObj: DB().byId(r.userId) }); });   // сотрудник вошёл с временным паролем: запись от его имени (сессии ещё нет)
   on('abai:alarm', d => {
     if (!d.active || d.acked) { refreshCtl(); return; } const s = S();
-    if (d.kind === 'blackout') { lg(d, { sys: true, cat: 'PINN', k: 'ev.blackout', node: 'SUBSTATION', old: '110.2 kV', nw: '0 kV' }); toast('err', T('al.blackout.t'), T('al.blackout.m', { src: T('src.LTO'), soc: Math.round(s.soc) })); }
-    else if (d.kind === 'heat') { lg(d, { sys: true, cat: 'PINN', k: 'ev.alarm.heat', p: { t: fx(d.T, 1), rul: fx(d.rul, 0) }, node: 'A-1', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('err', T('al.heat.t'), T('al.heat.m', { t: fx(d.T, 1), rul: g.I18N.dur(d.rul), src: T('src.' + s.src) })); }
-    else { lg(d, { sys: true, cat: 'PINN', k: 'ev.alarm.false', p: { t: fx(d.T, 1) }, node: 'MLX90614-IR-01', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('warn', T('al.false.t'), T('al.false.m')); }
+    if (d.kind === 'blackout') { lg(d, { sys: true, cat: 'PINN', k: 'ev.blackout', node: 'SUBSTATION', old: '110.2 kV', nw: '0 kV' }); toast('err', T('al.blackout.t'), T('al.blackout.m', { src: T('src.LTO'), soc: Math.round(s.soc) }), 'state'); }
+    else if (d.kind === 'heat') { lg(d, { sys: true, cat: 'PINN', k: 'ev.alarm.heat', p: { t: fx(d.T, 1), rul: fx(d.rul, 0) }, node: 'A-1', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('err', T('al.heat.t'), T('al.heat.m', { t: fx(d.T, 1), rul: g.I18N.dur(d.rul), src: T('src.' + s.src) }), 'state'); }
+    else { lg(d, { sys: true, cat: 'PINN', k: 'ev.alarm.false', p: { t: fx(d.T, 1) }, node: 'MLX90614-IR-01', old: '42.4 °C', nw: fx(d.T, 1) + ' °C' }); toast('warn', T('al.false.t'), T('al.false.m'), 'state'); }
     refreshCtl();
   });
   on('abai:ats', d => {
@@ -432,7 +460,8 @@ function bridge() {
     else if (d.state === 'standby') lg(d, { cat: 'RELAY', k: 'ev.dgu.stop', node: 'DGU', old: 'ACTIVE', nw: 'STANDBY' });
     refreshCtl();
   });
-  on('abai:spoof', d => { lg(d, { sys: true, cat: 'PINN', k: 'ev.spoof', p: { raw: fx(d.raw, 1), t: fx(d.filtered, 1) }, node: 'MLX90614-IR-01', old: fx(d.raw, 1) + ' °C', nw: fx(d.filtered, 1) + ' °C' }); toast('warn', 'Kirchhoff Guard · SPOOF FILTERED', T('toast.spoof', { raw: fx(d.raw, 1), t: fx(d.filtered, 1) })); });
+  on('abai:ekf', d => { lg(d, { sys: true, cat: 'PINN', k: d.active ? 'ev.ekf.on' : 'ev.ekf.off', p: { raw: fx(d.raw, 1), est: fx(d.est, 1), t: fx(d.est, 1) }, node: 'MLX90614-IR-01', old: d.active ? fx(d.raw, 1) + ' °C' : 'EKF', nw: d.active ? fx(d.est, 1) + ' °C (EKF)' : fx(d.est, 1) + ' °C' }); toast(d.active ? 'warn' : 'ok', d.active ? T('sl.b.freeze') : 'EKF', d.active ? T('sl.b.freeze.d', { raw: fx(d.raw, 1), est: fx(d.est, 1) }) : T('ev.ekf.off', { t: fx(d.est, 1) }), 'state'); });
+  on('abai:spoof', d => { lg(d, { sys: true, cat: 'PINN', k: 'ev.spoof', p: { raw: fx(d.raw, 1), t: fx(d.filtered, 1) }, node: 'MLX90614-IR-01', old: fx(d.raw, 1) + ' °C', nw: fx(d.filtered, 1) + ' °C' }); toast('warn', 'Kirchhoff Guard · SPOOF FILTERED', T('toast.spoof', { raw: fx(d.raw, 1), t: fx(d.filtered, 1) }), 'state'); });
   on('abai:scenario', d => {
     if (d.phase === 'start') { lg(d, { cat: 'PINN', k: 'ev.demo', p: { name: d.name }, node: d.name === 'blackout' ? 'SUBSTATION' : 'MLX90614-IR-01', old: '', nw: d.name.toUpperCase() }); toast('info', T('demo.' + d.name), T('demo.' + d.name + '.d')); }
     else if (d.phase === 'reset') { lg(d, { cat: 'PINN', k: 'ev.demo', p: { name: 'reset' }, node: 'DEMO', old: String(d.name || '').toUpperCase(), nw: 'OK' }); toast('info', T('demo.reset'), T('demo.reset.d')); }
@@ -449,7 +478,8 @@ function bridge() {
   on('abai:sim', () => { /* значения обновляет onSim через опрос ниже */ });
   on('abai:audit', () => { setT($('cAudit'), String(ST().audit.count())); if (view === 'audit') { fillAuditUsers(); renderAudit(); } else paintSections(); });
   on('abai:thresholds', () => { updateCards(0, true); if (insp) updateInspector(S(), true); });             // в т.ч. уставку изменила другая вкладка (key '*', remote)
-  on('abai:plugins', d => { if (view === 'plugins' || d.remote) renderPlugins(); });                          // в т.ч. плагины изменила другая вкладка
+  on('abai:plugins', d => { if (view === 'plugins' || d.remote) renderPlugins(); if (view === 'audit') renderAudit(); if (insp) renderActs(); });     // в т.ч. плагины изменил другой ПК или телефон: кнопки выгрузок появляются и исчезают сразу
+  on('abai:net', () => { if (view === 'plugins') renderPlugins(); });                                         // состояние шлюза уведомлений (адрес задан на сервере) приходит вместе со связью
   on('abai:restored', () => { renderGrid(); renderPlugins(); fillAuditUsers(); renderAudit(); });
   on('abai:lang', () => { cards.forEach(c => { c.txt = []; c.fl = ''; }); renderGrid(); fillAuditUsers(); renderAudit(); renderPlugins(); if (insp) inspect(insp.t); });
   on('abai:settings', d => { if (d.key === 'fx') updateCards(0, true); if (d.key === 'tz') renderAudit(); if (d.key === 'theme' || d.key === 'accent') { ST().palette(true); cards.forEach(c => { c.o && (c.o.first = true); }); } });
@@ -471,7 +501,9 @@ function setView(v) { view = v; if (v === 'grid') { applyGridFilter(); cards.for
 
 /* ======================= ИНИЦИАЛИЗАЦИЯ ======================= */
 function init() {
-  registerUndo(); bridge(); renderGrid(); states('audit'); states('plugins'); fillAuditUsers();
+  registerUndo(); bridge(); renderGrid(); states('audit'); states('plugins');
+  if (g.UISelect) { g.UISelect.attach($('auditUser'), { rows: 4.5 }); g.UISelect.attach($('auditType'), { rows: 5.5 }); }   // списки в стиле приложения вместо системных <select>
+  fillAuditUsers();
   const on = (id, ev, f) => { const el = $(id); if (el) el.addEventListener(ev, f); };
   /* матрица датчиков */
   on('gridSearch', 'input', e => { gridFilter.q = e.target.value; applyGridFilter(); });
@@ -501,11 +533,16 @@ function init() {
     const th = e.target.closest('th[data-sort]'); if (th) { const k = th.dataset.sort; if (AU.sort === k) AU.dir = -AU.dir; else { AU.sort = k; AU.dir = k === 'ts' || k === 'tx' ? -1 : 1; } return renderAudit(); }
     const b = e.target.closest('[data-rb]'); if (b && !b.disabled) rollback(b.dataset.rb);
   });
-  on('auditCsv', 'click', () => { const L = auditRows(), csv = ST().audit.csv(L); ST().backup.download('arctic-busbar-audit-' + (AU.sec === 'all' ? '' : AU.sec + '-') + ST().fmtDT(Date.now()).replace(/[: ]/g, '-') + '.csv', csv, 'text/csv;charset=utf-8'); toast('ok', T('a.csvdone'), T('a.foot', { n: L.length, m: L.length, all: ST().audit.count() })); });
+  on('auditCsv', 'click', () => { const L = auditRows(), PE = g.PluginEffects; ST().backup.download(PE.fileName('audit', AU.sec, 'csv'), ST().audit.csv(L, { bom: PE.exportOpts().bom }), 'text/csv;charset=utf-8'); toast('ok', T('a.csvdone'), T('a.foot', { n: L.length, m: L.length, all: ST().audit.count() })); });
+  on('auditXlsx', 'click', async () => {                                                                         // плагин EXPORT-XLSX-PDF: то же, что в .csv, но с настоящими датами и типами ячеек
+    const L = auditRows(), r = await g.PluginEffects.auditXlsx(L, { sec: AU.sec });
+    if (r.ok) toast('ok', T('a.xlsxdone'), T('a.foot', { n: L.length, m: L.length, all: ST().audit.count() })); else toast('err', T('a.xlsxfail'), T('px.fail.' + r.reason));
+  });
+  on('auditPdf', 'click', () => { const r = g.PluginEffects.auditPrint(auditRows(), { sec: AU.sec }); if (!r.ok) toast('err', T('a.pdffail'), T('px.fail.' + r.reason)); });     // откроется окно печати браузера: «Сохранить как PDF»
   /* плагины */
   on('btnAddPlugin', 'click', () => { if (!can('CAN_MANAGE_PLUGINS')) return toast('err', T('perm.t'), T('perm.denied', { perm: 'CAN_MANAGE_PLUGINS' })); openPluginEditor(null); });
   on('plugList', 'change', e => { const i = e.target.closest('[data-pl-on]'); if (i) togglePlugin(i.dataset.plOn, i.checked, i); });
-  on('plugList', 'click', e => { const c = e.target.closest('[data-pl-cfg]'); if (c) return openPluginEditor(c.dataset.plCfg); const d = e.target.closest('[data-pl-del]'); if (d) deletePlugin(d.dataset.plDel); });
+  on('plugList', 'click', e => { if (e.target.closest('[data-pl-voice]')) return voiceTest(); const c = e.target.closest('[data-pl-cfg]'); if (c) return openPluginEditor(c.dataset.plCfg); const d = e.target.closest('[data-pl-del]'); if (d) deletePlugin(d.dataset.plDel); });
   /* тревоги */
   on('alarmAck', 'click', () => { if (!can('CAN_SWITCH_RELAY')) return toast('err', T('perm.t'), T('perm.denied', { perm: 'CAN_SWITCH_RELAY' })); ackAlarm(); });
   g.addEventListener('abai:sim', e => onSim(e.detail));
@@ -513,6 +550,6 @@ function init() {
 }
 function stats() { return { draws, frame, view, running: run, inspector: insp ? insp.t : null, cards: cards.length, audit: auditRows().length, sec: AU.sec }; }
 
-g.ScadaUI = { init, setView, renderGrid, renderAudit, renderPlugins, inspect, closeInspector, inspectorTarget: () => (insp ? insp.t : null), openCalibration, openPluginEditor, auditFilter, evText, whoName, tok, can, stats, start, stop, ackAlarm, rollback, fio };
+g.ScadaUI = { init, setView, renderGrid, renderAudit, renderPlugins, inspect, closeInspector, inspectorTarget: () => (insp ? insp.t : null), openCalibration, openPluginEditor, auditFilter, evText, whoName, tok, can, stats, start, stop, ackAlarm, rollback, fio, passport };
 init();
 })(window);

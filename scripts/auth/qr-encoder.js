@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/qr-encoder.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/qr-encoder.js
    Автономный генератор QR-кода (ISO/IEC 18004): байтовый режим UTF-8, версии 1–10, уровни коррекции L/M/Q/H,
    код Рида-Соломона над GF(256), все 8 масок со штрафами, информация о формате и версии (BCH).
    Без внешних библиотек. Публичный API: window.QREncoder.encode(text, {ecc, minVersion, maxVersion, mask}) */

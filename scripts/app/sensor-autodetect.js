@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/sensor-autodetect.js  (ЭТАП 5: Plug-and-Play датчиков, БЕЗ DOM-разметки)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/sensor-autodetect.js  (ЭТАП 5: Plug-and-Play датчиков, БЕЗ DOM-разметки)
    SensorAutoDetect: по адресу I²C определяет модель датчика, интерфейс, точность, единицы и диапазон; назначает РОЛЬ, привязывает к ней ФОРМУЛУ ядра PINN и активирует УЗЕЛ топологии.
    Цепочка в интерфейсе: «модель и шина → роль → формула PINN → узел топологии».
 

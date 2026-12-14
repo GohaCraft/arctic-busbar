@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/app/plugin-host.js  (ЭТАП 3: песочница пользовательских JS-плагинов)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/app/plugin-host.js  (ЭТАП 3: песочница пользовательских JS-плагинов)
    Раньше код плагина выполнялся через new Function в главном потоке — он видел всё окно (Store, localStorage, сессию). Теперь каждый включённый
    пользовательский JS-плагин живёт в своём Web Worker, собранном из Blob:
      1) выход наружу отрезан по всей цепочке прототипов: fetch, XMLHttpRequest, WebSocket, EventSource, importScripts, indexedDB, caches,
@@ -8,14 +8,13 @@
      3) в плагин попадают только JSON-копии: plugin = {packet, params, state}; наружу уходит только {alarm: boolean, note: строка ≤ 200};
      4) сторожевой таймер в главном потоке: нет ответа за 200 мс (бесконечный цикл) → worker.terminate(); 3 таймаута подряд → плагин отключён.
    Worker не видит DOM, Store, UsersDB, localStorage, sessionStorage и сессию: их там просто нет.
-   Если Worker из Blob недоступен (file:// в части браузеров), режим 'inline' допустим ТОЛЬКО при DEMO_MODE=true (как в этапе 2, без изоляции — ограничение
-   честно показывается в интерфейсе); в боевой сборке режим 'none': плагины не исполняются.
+   Если Worker из Blob недоступен, режим 'none': пользовательский код не исполняется нигде. Запасного пути «выполнить прямо во вкладке» нет даже
+   в демо: такой код видел бы сессию и мог бы её украсть (этап 6, краш-тесты на взлом). Встроенные плагины от этого не зависят.
    API: PluginHost = { mode, sync(list), tick(ctx), onResult(fn), stats, test(code, packet, params, ms), stop, TIMEOUT_MS }.
    fn({id, ok, alarm, note, message, ms}). Python-плагины хранятся и не исполняются (Phase 2: сервер FastAPI). */
 (function (g) {
 'use strict';
 const TIMEOUT_MS = 200, MAX_TIMEOUTS = 3;
-const DEMO = () => !!(g.ABAI_CONFIG && g.ABAI_CONFIG.DEMO_MODE === true);
 
 /* ---------- обвязка Worker (исходник берётся из toString → проверяется node --check вместе с файлом) ---------- */
 function workerMain() {
@@ -56,8 +55,8 @@ function workerMain() {
 const SRC = '(' + workerMain.toString() + ')();';
 
 /* ---------- состояние ---------- */
-let M = null, blobUrl = '';                                                         // M: 'worker' | 'inline' | 'none'
-const W = new Map(), listeners = [], inlineFn = new Map();
+let M = null, blobUrl = '';                                                         // M: 'worker' | 'none'
+const W = new Map(), listeners = [];
 const hashOf = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h) + ':' + s.length; };
 const notify = r => listeners.slice().forEach(f => { try { f(r); } catch (e) { /* слушатель не должен ломать хост */ } });
 
@@ -67,7 +66,7 @@ function probe() {
     if (typeof g.Worker !== 'function' || typeof g.Blob !== 'function' || !g.URL || !g.URL.createObjectURL) throw new Error('no worker');
     blobUrl = g.URL.createObjectURL(new g.Blob([SRC], { type: 'text/javascript' }));
     const w = new g.Worker(blobUrl); w.terminate(); M = 'worker';
-  } catch (e) { M = DEMO() ? 'inline' : 'none'; }
+  } catch (e) { M = 'none'; }
   return M;
 }
 const fresh = id => ({ id, state: 'init', runs: 0, errors: 0, timeouts: 0, skipped: 0, avgMs: 0, lastMs: 0, key: '', w: null, pending: null, seq: 0, timer: 0, params: {}, last: null });
@@ -97,7 +96,7 @@ function kill(rec) { clearTimeout(rec.timer); rec.pending = null; if (rec.w) { t
 function sync(list) {
   const mode = probe(), want = new Map();
   (list || []).forEach(p => { if (p && !p.builtin && p.on && p.lang === 'js') want.set(p.id, p); });
-  W.forEach((rec, id) => { if (!want.has(id)) { kill(rec); W.delete(id); inlineFn.delete(id); } });
+  W.forEach((rec, id) => { if (!want.has(id)) { kill(rec); W.delete(id); } });
   want.forEach((p, id) => {
     const key = hashOf(String(p.code || '')); let rec = W.get(id);
     if (!rec) { rec = fresh(id); W.set(id, rec); }
@@ -106,24 +105,14 @@ function sync(list) {
     if (rec.key === key && rec.state === 'disabled') return;
     rec.key = key; rec.timeouts = 0; rec.errors = 0;
     if (mode === 'worker') spawn(rec, String(p.code || ''));
-    else if (mode === 'inline') {
-      try { inlineFn.set(id, new Function('plugin', 'window', 'document', 'localStorage', 'sessionStorage', 'fetch', 'XMLHttpRequest', 'Store', 'UsersDB', '"use strict";\n' + String(p.code || ''))); rec.state = 'ok'; }
-      catch (e) { rec.state = 'error'; notify({ id, ok: false, message: String(e.message).slice(0, 240), phase: 'compile' }); }
-    } else rec.state = 'none';
+    else rec.state = 'none';
   });
 }
 function tick(ctx) {
   if (!M) return;
   W.forEach(rec => {
-    if (rec.state === 'disabled' || rec.state === 'none' || rec.state === 'error' && !rec.w && M === 'worker') return;
+    if (rec.state === 'disabled' || rec.state === 'none' || rec.state === 'error' && !rec.w) return;
     const plugin = { packet: ctx.packet, params: rec.params, state: ctx.state };
-    if (M === 'inline') {
-      const fn = inlineFn.get(rec.id); if (!fn) return;
-      const t0 = Date.now();
-      try { const a = JSON.parse(JSON.stringify(plugin)); a.mem = rec.mem || (rec.mem = {}); const r = fn(a); rec.runs++; rec.lastMs = Date.now() - t0; notify({ id: rec.id, ok: true, alarm: !!(r && r.alarm), note: String((r && r.note) || '').slice(0, 200), ms: rec.lastMs }); }
-      catch (e) { rec.errors++; notify({ id: rec.id, ok: false, message: String(e && e.message || e).slice(0, 240), phase: 'run' }); }
-      return;
-    }
     if (!rec.w || rec.state === 'init') return;
     if (rec.pending) { rec.skipped++; return; }                                  // предыдущий такт ещё считается — пропускаем (обратное давление)
     rec.pending = ++rec.seq;
@@ -142,11 +131,6 @@ function test(code, packet, params, ms) {
   const pl = { packet: packet || { temp: 42, cur: 780, volt: 110, vib: 0.2, vdc: 220 }, params: params || {}, state: { src: 'IN1', ats: 'open', scenario: 'none' } };
   return new Promise(res => {
     if (mode === 'none') { res({ ok: false, message: 'SANDBOX_UNAVAILABLE' }); return; }
-    if (mode === 'inline') {
-      try { const f = new Function('plugin', '"use strict";\n' + String(code)); const a = JSON.parse(JSON.stringify(pl)); a.mem = {}; const r = f(a); res({ ok: true, alarm: !!(r && r.alarm), note: String((r && r.note) || '') }); }
-      catch (e) { res({ ok: false, message: String(e && e.message || e).slice(0, 240) }); }
-      return;
-    }
     let w, done = false; const t0 = Date.now();
     const fin = r => { if (done) return; done = true; clearTimeout(tm); try { w.terminate(); } catch (e) { /* ok */ } r.ms = Date.now() - t0; res(r); };
     const tm = setTimeout(() => fin({ ok: false, message: 'TIMEOUT' }), limit);
@@ -161,7 +145,7 @@ function test(code, packet, params, ms) {
     w.postMessage({ type: 'init', code: String(code) });
   });
 }
-function stop() { W.forEach(kill); W.clear(); inlineFn.clear(); }
+function stop() { W.forEach(kill); W.clear(); }
 function stats() {
   const o = {}; W.forEach((r, id) => { o[id] = { state: r.state, runs: r.runs, errors: r.errors, timeouts: r.timeouts, skipped: r.skipped, avgMs: +r.avgMs.toFixed(2), lastMs: +r.lastMs.toFixed(2) }; }); return o;
 }

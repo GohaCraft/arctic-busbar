@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: tests/e2e-stage1-extra.js
+/* ARCTIC BUSBAR AI v2.5.0-prod: tests/e2e-stage1-extra.js
    Дополнительный набор (27 проверок): окна кода ±30 с, камера (fake device; с BarcodeDetector и без него), file://, мобильный #app без переполнения, клавиатура.
    Запуск (из корня проекта):
      python3 -m http.server 8765 --bind 127.0.0.1 &            # сервер статики
@@ -9,7 +9,9 @@ let pass = 0, fail = 0; const fails = [];
 const ok = (c, n, x) => { if (c) { pass++; console.log('  ✓ ' + n); } else { fail++; fails.push(n + (x ? ' :: ' + x : '')); console.log('  ✗ ' + n + (x ? ' → ' + x : '')); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const URL = process.env.ABAI_URL || 'http://127.0.0.1:8765/index.html';
-async function mk(browser, opts) { const ctx = await browser.newContext(opts); const page = await ctx.newPage(); const logs = [];
+/* этап 6: аккаунт жюри при первом входе видит обучающий тур «1 взгляда» (окно поверх экрана). Старые наборы проверяют другое, поэтому «нажимают» пропуск сами; сам тур проверяет tests/e2e-stage6.js */
+const SKIP_TOUR = () => { const go = () => new MutationObserver(() => { const b = document.querySelector('.tour [data-t=skip]'); if (b) b.click(); }).observe(document.documentElement, { childList: true, subtree: true }); if (document.documentElement) go(); else document.addEventListener('DOMContentLoaded', go); };
+async function mk(browser, opts) { const ctx = await browser.newContext(opts); await ctx.addInitScript(() => { window.ABAI_CONFIG = Object.assign({}, window.ABAI_CONFIG || {}, { API_BASE: 'none' }); }); await ctx.addInitScript(SKIP_TOUR); const page = await ctx.newPage(); const logs = [];   // без пробы /api/v1/health: статический тест-сервер ответил бы 404 в консоль
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(m.type() + ': ' + m.text()); }); page.on('pageerror', e => logs.push('PAGEERROR: ' + e.message));
   page.on('requestfailed', r => logs.push('REQFAILED: ' + r.url())); page.on('response', r => { if (r.status() >= 400) logs.push('HTTP ' + r.status() + ': ' + r.url()); }); return { ctx, page, logs }; }
 (async () => {

@@ -1,4 +1,4 @@
-/* ARCTIC BUSBAR AI v2.4.0-prod: scripts/core/i18n.js  (ФАЙЛ СГЕНЕРИРОВАН tools/i18n/build.py — не правьте словарь здесь, правьте tools/i18n/dict.psv)
+/* ARCTIC BUSBAR AI v2.5.0-prod: scripts/core/i18n.js  (ФАЙЛ СГЕНЕРИРОВАН tools/i18n/build.py — не правьте словарь здесь, правьте tools/i18n/dict.psv)
    Движок перевода на 6 языков: ru, en, zh (中文), kk (Қазақша), be (Беларуская), uk (Українська).
    Разметка: data-i18n="ключ" (текст), data-i18n-html (текст с <b>), data-i18n-ph (placeholder), data-i18n-title, data-i18n-aria, data-i18n-p='{"n":1}' (параметры {n}).
    Параметр вида «§ключ» (например, {role: '§sa.role.ir'}) подставляется переводом этого ключа на язык читателя — так записи журнала аудита остаются переводимыми.
